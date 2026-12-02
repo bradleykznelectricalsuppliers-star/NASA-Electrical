@@ -1,0 +1,367 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'bradley.kznelectricalsuppliers@gmail.com';
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'preferredCity', 'preferredAddress',
+          'preferredLat', 'preferredLng', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['customer', 'supplier']
+        && (!('preferredCity' in data) || (data.preferredCity is string && data.preferredCity.size() <= 60))
+        && (!('preferredAddress' in data) || (data.preferredAddress is string && data.preferredAddress.size() <= 240))
+        && (!('preferredLat' in data) || (data.preferredLat is number && data.preferredLat >= -36 && data.preferredLat <= -21))
+        && (!('preferredLng' in data) || (data.preferredLng is number && data.preferredLng >= 15 && data.preferredLng <= 34))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupplier(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'name', 'branchCode', 'city', 'suburb', 'province',
+          'streetAddress', 'lat', 'lng', 'deliveryRadiusKm', 'deliveryFeeZAR',
+          'freeDeliveryThresholdZAR', 'sameDayDelivery', 'sabsCertified',
+          'rating', 'hours', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'name', 'branchCode', 'city', 'suburb', 'province',
+          'streetAddress', 'lat', 'lng', 'deliveryRadiusKm', 'deliveryFeeZAR',
+          'freeDeliveryThresholdZAR', 'sameDayDelivery', 'sabsCertified',
+          'rating', 'hours', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.branchCode is string && data.branchCode.size() >= 2 && data.branchCode.size() <= 32
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.suburb is string && data.suburb.size() >= 2 && data.suburb.size() <= 80
+        && data.province is string && data.province.size() >= 2 && data.province.size() <= 50
+        && data.streetAddress is string && data.streetAddress.size() >= 4 && data.streetAddress.size() <= 180
+        && data.lat is number && data.lat >= -36 && data.lat <= -21
+        && data.lng is number && data.lng >= 15 && data.lng <= 34
+        && data.deliveryRadiusKm is number && data.deliveryRadiusKm >= 1 && data.deliveryRadiusKm <= 500
+        && data.deliveryFeeZAR is number && data.deliveryFeeZAR >= 0 && data.deliveryFeeZAR <= 25000
+        && data.freeDeliveryThresholdZAR is number && data.freeDeliveryThresholdZAR >= 0 && data.freeDeliveryThresholdZAR <= 500000
+        && data.sameDayDelivery is bool
+        && data.sabsCertified is bool
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.hours is string && data.hours.size() >= 2 && data.hours.size() <= 80
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll([
+          'supplierId', 'ownerUid', 'supplierName', 'sku', 'name', 'brand',
+          'category', 'specs', 'unit', 'priceZAR', 'stockQty', 'city', 'suburb',
+          'province', 'lat', 'lng', 'deliveryRadiusKm', 'deliveryFeeZAR',
+          'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'supplierId', 'ownerUid', 'supplierName', 'sku', 'name', 'brand',
+          'category', 'specs', 'unit', 'priceZAR', 'stockQty', 'city', 'suburb',
+          'province', 'lat', 'lng', 'deliveryRadiusKm', 'deliveryFeeZAR',
+          'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.supplierId)
+        && isValidId(data.ownerUid)
+        && data.supplierName is string && data.supplierName.size() >= 2 && data.supplierName.size() <= 100
+        && data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 40
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+        && data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 60
+        && data.category in [
+          'mcb-breakers', 'mccb-breakers', 'db-boards', 'cables-wiring',
+          'lighting', 'conduit-accessories',
+          'switchgear-breakers', 'vsd-drives', 'tools-testing'
+        ]
+        && data.specs is string && data.specs.size() >= 2 && data.specs.size() <= 240
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30
+        && data.priceZAR is number && data.priceZAR >= 1 && data.priceZAR <= 2000000
+        && data.stockQty is int && data.stockQty >= 0 && data.stockQty <= 100000
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.suburb is string && data.suburb.size() >= 2 && data.suburb.size() <= 80
+        && data.province is string && data.province.size() >= 2 && data.province.size() <= 50
+        && data.lat is number && data.lat >= -36 && data.lat <= -21
+        && data.lng is number && data.lng >= 15 && data.lng <= 34
+        && data.deliveryRadiusKm is number && data.deliveryRadiusKm >= 1 && data.deliveryRadiusKm <= 500
+        && data.deliveryFeeZAR is number && data.deliveryFeeZAR >= 0 && data.deliveryFeeZAR <= 25000
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'customerUid', 'customerName', 'customerEmail', 'customerPhone',
+          'deliveryAddress', 'customerLat', 'customerLng', 'supplierId',
+          'supplierOwnerUid', 'supplierName', 'itemId', 'itemName', 'quantity',
+          'unitPriceZAR', 'deliveryFeeZAR', 'totalZAR', 'distanceKm',
+          'fulfillmentType', 'paymentMethod', 'paymentStatus', 'paymentReference',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'customerUid', 'customerName', 'customerEmail', 'customerPhone',
+          'deliveryAddress', 'customerLat', 'customerLng', 'supplierId',
+          'supplierOwnerUid', 'supplierName', 'itemId', 'itemName', 'quantity',
+          'unitPriceZAR', 'deliveryFeeZAR', 'totalZAR', 'distanceKm',
+          'fulfillmentType', 'paymentMethod', 'paymentStatus', 'paymentReference',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.customerUid)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 120
+        && data.customerPhone is string && data.customerPhone.size() >= 6 && data.customerPhone.size() <= 30
+        && data.deliveryAddress is string && data.deliveryAddress.size() >= 4 && data.deliveryAddress.size() <= 240
+        && data.customerLat is number && data.customerLat >= -36 && data.customerLat <= -21
+        && data.customerLng is number && data.customerLng >= 15 && data.customerLng <= 34
+        && isValidId(data.supplierId)
+        && isValidId(data.supplierOwnerUid)
+        && data.supplierName is string && data.supplierName.size() >= 2 && data.supplierName.size() <= 100
+        && isValidId(data.itemId)
+        && data.itemName is string && data.itemName.size() >= 2 && data.itemName.size() <= 140
+        && data.quantity is int && data.quantity >= 1 && data.quantity <= 10000
+        && data.unitPriceZAR is number && data.unitPriceZAR >= 1 && data.unitPriceZAR <= 2000000
+        && data.deliveryFeeZAR is number && data.deliveryFeeZAR >= 0 && data.deliveryFeeZAR <= 25000
+        && data.totalZAR is number && data.totalZAR >= 1 && data.totalZAR <= 50000000
+        && data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 2500
+        && data.fulfillmentType in ['delivery', 'pickup']
+        && data.paymentMethod in ['card', 'instant_eft', 'trade_eft']
+        && data.paymentStatus in ['paid', 'pending_eft', 'refunded']
+        && data.paymentReference is string && data.paymentReference.size() >= 4 && data.paymentReference.size() <= 64
+        && data.status in ['pending', 'confirmed', 'dispatched', 'delivered', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'authorUid', 'authorName', 'supplierId', 'supplierName', 'city',
+          'rating', 'deliverySpeed', 'title', 'comment', 'verifiedPurchase',
+          'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorUid', 'authorName', 'supplierId', 'supplierName', 'city',
+          'rating', 'deliverySpeed', 'title', 'comment', 'verifiedPurchase',
+          'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && isValidId(data.supplierId)
+        && data.supplierName is string && data.supplierName.size() >= 2 && data.supplierName.size() <= 100
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.deliverySpeed in ['Same-Day', 'Next-Day', 'Collection', 'Delayed']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+        && data.comment is string && data.comment.size() >= 10 && data.comment.size() <= 800
+        && data.verifiedPurchase is bool
+        && data.isPublished is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+      allow create: if isVerified() && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'role', 'preferredCity', 'preferredAddress',
+          'preferredLat', 'preferredLng', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && (
+        existing().isActive == true
+        || (isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin()))
+      );
+      allow list: if existing().isActive == true
+        || (isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin()));
+      allow create: if isVerified() && isValidId(supplierId)
+        && isValidSupplier(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(supplierId)
+        && isValidSupplier(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().ownerUid == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'branchCode', 'city', 'suburb', 'province', 'streetAddress',
+          'lat', 'lng', 'deliveryRadiusKm', 'deliveryFeeZAR',
+          'freeDeliveryThresholdZAR', 'sameDayDelivery', 'sabsCertified',
+          'hours', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(supplierId)
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
+    }
+
+    match /inventory/{itemId} {
+      allow get: if isValidId(itemId) && (
+        existing().isActive == true
+        || (isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin()))
+      );
+      allow list: if existing().isActive == true
+        || (isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin()));
+      allow create: if isVerified() && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/suppliers/$(incoming().supplierId))
+        && (
+          isAdmin()
+          || getAfter(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.ownerUid == request.auth.uid
+        );
+      allow update: if isVerified() && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().supplierId == existing().supplierId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (isAdmin() || existing().ownerUid == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'supplierName', 'sku', 'name', 'brand', 'category', 'specs',
+              'unit', 'priceZAR', 'stockQty', 'city', 'suburb', 'province',
+              'lat', 'lng', 'deliveryRadiusKm', 'deliveryFeeZAR', 'isActive', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            incoming().stockQty < existing().stockQty
+            && incoming().stockQty >= 0
+            && existing().isActive == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(itemId)
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
+    }
+
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        existing().customerUid == request.auth.uid
+        || existing().supplierOwnerUid == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().customerUid == request.auth.uid
+        || existing().supplierOwnerUid == request.auth.uid
+        || isAdmin()
+      );
+      allow create: if isVerified() && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().customerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/suppliers/$(incoming().supplierId))
+        && existsAfter(/databases/$(database)/documents/inventory/$(incoming().itemId))
+        && getAfter(/databases/$(database)/documents/inventory/$(incoming().itemId)).data.isActive == true
+        && getAfter(/databases/$(database)/documents/inventory/$(incoming().itemId)).data.supplierId == incoming().supplierId
+        && getAfter(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.ownerUid == incoming().supplierOwnerUid
+        && getAfter(/databases/$(database)/documents/inventory/$(incoming().itemId)).data.stockQty >= 0;
+      allow update: if isVerified() && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().customerUid == existing().customerUid
+        && incoming().supplierId == existing().supplierId
+        && incoming().supplierOwnerUid == existing().supplierOwnerUid
+        && incoming().itemId == existing().itemId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            !(existing().status in ['delivered', 'cancelled'])
+            && (
+              (
+                existing().supplierOwnerUid == request.auth.uid
+                && incoming().status in ['confirmed', 'dispatched', 'delivered', 'cancelled']
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])
+              )
+              || (
+                existing().customerUid == request.auth.uid
+                && existing().status == 'pending'
+                && incoming().status == 'cancelled'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (
+        existing().isPublished == true
+        || (isSignedIn() && (existing().authorUid == request.auth.uid || isAdmin()))
+      );
+      allow list: if existing().isPublished == true
+        || (isSignedIn() && (existing().authorUid == request.auth.uid || isAdmin()));
+      allow create: if isVerified() && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().isPublished == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/suppliers/$(incoming().supplierId));
+      allow update: if isVerified() && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().supplierId == existing().supplierId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().authorUid == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'rating', 'deliverySpeed', 'title', 'comment', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(reviewId)
+        && (isAdmin() || existing().authorUid == request.auth.uid);
+    }
+  }
+}

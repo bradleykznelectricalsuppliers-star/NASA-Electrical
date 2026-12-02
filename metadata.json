@@ -1,0 +1,6 @@
+{
+  "name": "VoltSource SA",
+  "description": "AI-powered electrical supplier finder across South Africa with real-time stock availability, competitive ZAR pricing, and local delivery radius matching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,246 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account preferences and saved South African delivery area",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["customer", "supplier"] },
+        "preferredCity": { "type": "string", "maxLength": 60 },
+        "preferredAddress": { "type": "string", "maxLength": 240 },
+        "preferredLat": { "type": "number" },
+        "preferredLng": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Verified South African electrical wholesale supplier branch with delivery radius",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "branchCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "suburb": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "province": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "streetAddress": { "type": "string", "minLength": 4, "maxLength": 180 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "deliveryRadiusKm": { "type": "number" },
+        "deliveryFeeZAR": { "type": "number" },
+        "freeDeliveryThresholdZAR": { "type": "number" },
+        "sameDayDelivery": { "type": "boolean" },
+        "sabsCertified": { "type": "boolean" },
+        "rating": { "type": "number" },
+        "hours": { "type": "string", "maxLength": 80 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "name",
+        "branchCode",
+        "city",
+        "suburb",
+        "province",
+        "streetAddress",
+        "lat",
+        "lng",
+        "deliveryRadiusKm",
+        "deliveryFeeZAR",
+        "freeDeliveryThresholdZAR",
+        "sameDayDelivery",
+        "sabsCertified",
+        "rating",
+        "hours",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Real-time stocked electrical item listed by a South African supplier",
+      "type": "object",
+      "properties": {
+        "supplierId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "brand": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "mcb-breakers",
+            "mccb-breakers",
+            "db-boards",
+            "cables-wiring",
+            "lighting",
+            "conduit-accessories",
+            "switchgear-breakers",
+            "vsd-drives",
+            "tools-testing"
+          ]
+        },
+        "specs": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "priceZAR": { "type": "number" },
+        "stockQty": { "type": "integer" },
+        "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "suburb": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "province": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "deliveryRadiusKm": { "type": "number" },
+        "deliveryFeeZAR": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "supplierId",
+        "ownerUid",
+        "supplierName",
+        "sku",
+        "name",
+        "brand",
+        "category",
+        "specs",
+        "unit",
+        "priceZAR",
+        "stockQty",
+        "city",
+        "suburb",
+        "province",
+        "lat",
+        "lng",
+        "deliveryRadiusKm",
+        "deliveryFeeZAR",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer electrical supply online store order with ZAR payment status and dispatch tracking",
+      "type": "object",
+      "properties": {
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "deliveryAddress": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "customerLat": { "type": "number" },
+        "customerLng": { "type": "number" },
+        "supplierId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "quantity": { "type": "integer" },
+        "unitPriceZAR": { "type": "number" },
+        "deliveryFeeZAR": { "type": "number" },
+        "totalZAR": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "fulfillmentType": { "type": "string", "enum": ["delivery", "pickup"] },
+        "paymentMethod": { "type": "string", "enum": ["card", "instant_eft", "trade_eft"] },
+        "paymentStatus": { "type": "string", "enum": ["paid", "pending_eft", "refunded"] },
+        "paymentReference": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "dispatched", "delivered", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "customerUid",
+        "customerName",
+        "customerEmail",
+        "customerPhone",
+        "deliveryAddress",
+        "customerLat",
+        "customerLng",
+        "supplierId",
+        "supplierOwnerUid",
+        "supplierName",
+        "itemId",
+        "itemName",
+        "quantity",
+        "unitPriceZAR",
+        "deliveryFeeZAR",
+        "totalZAR",
+        "distanceKm",
+        "fulfillmentType",
+        "paymentMethod",
+        "paymentStatus",
+        "paymentReference",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Customer experience review and rating for a South African electrical supplier",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "supplierId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "rating": { "type": "integer" },
+        "deliverySpeed": { "type": "string", "enum": ["Same-Day", "Next-Day", "Collection", "Delayed"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "comment": { "type": "string", "minLength": 10, "maxLength": 800 },
+        "verifiedPurchase": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorUid",
+        "authorName",
+        "supplierId",
+        "supplierName",
+        "city",
+        "rating",
+        "deliverySpeed",
+        "title",
+        "comment",
+        "verifiedPurchase",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles and saved SA delivery preferences"
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "South African electrical wholesale suppliers and delivery zones"
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Real-time electrical inventory across South African suppliers"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders, online payment status, and dispatch requests isolated to customer and supplier owner"
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Verified customer experience reviews for NasaElectricalSA.com suppliers"
+    }
+  }
+}
