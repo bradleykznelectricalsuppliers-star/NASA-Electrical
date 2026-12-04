@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { db } from '../firebase';
-import { BASELINE_INVENTORY, BASELINE_SUPPLIERS, formatZAR } from '../data/saCatalog';
+import { BASELINE_INVENTORY, formatZAR, MAIN_SUPPLIER } from '../data/saCatalog';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
 import {
   CartEntry,
@@ -39,6 +39,7 @@ interface OrderDrawerProps {
   user: User | null;
   onSignIn: () => Promise<void>;
   hasCloudData: boolean;
+  onBrowseCables?: () => void;
 }
 
 interface ConfirmedReceipt {
@@ -70,7 +71,8 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
   customerLocation,
   user,
   onSignIn,
-  hasCloudData,
+  hasCloudData: _hasCloudData,
+  onBrowseCables,
 }) => {
   const [drawerTab, setDrawerTab] = useState<'bag' | 'orders'>(initialTab);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
@@ -116,48 +118,22 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
 
   const summary = useMemo(() => {
     const subtotal = cart.reduce((sum, entry) => sum + entry.item.priceZAR * entry.quantity, 0);
-    const supplierFees: Record<
-      string,
-      { name: string; fee: number; threshold: number; branchTotal: number; eligible: boolean }
-    > = {};
+    const freeThreshold = MAIN_SUPPLIER.freeDeliveryThresholdZAR;
+    const deliveryFee = MAIN_SUPPLIER.deliveryFeeZAR;
+    const deliveryTotal =
+      fulfillmentType === 'delivery' && subtotal > 0 && subtotal < freeThreshold ? deliveryFee : 0;
+    const remainingForFree = Math.max(0, freeThreshold - subtotal);
 
-    for (const entry of cart) {
-      const supId = entry.item.supplierId;
-      if (!supplierFees[supId]) {
-        supplierFees[supId] = {
-          name: entry.item.supplierName,
-          fee: entry.item.deliveryFeeZAR,
-          threshold: entry.item.supplier?.freeDeliveryThresholdZAR ?? 3000,
-          branchTotal: 0,
-          eligible: entry.item.withinDeliveryZone,
-        };
-      }
-      supplierFees[supId].branchTotal += entry.item.priceZAR * entry.quantity;
-    }
-
-    let deliveryTotal = 0;
-    let hasOutOfZoneItem = false;
-    if (fulfillmentType === 'delivery') {
-      for (const s of Object.values(supplierFees)) {
-        if (!s.eligible) {
-          hasOutOfZoneItem = true;
-        }
-        if (s.branchTotal < s.threshold) {
-          deliveryTotal += s.fee;
-        }
-      }
-    }
+    const preVatTotal = subtotal + deliveryTotal;
+    const vatAmount = Number((preVatTotal * 0.15).toFixed(2));
+    const grandTotal = Number((preVatTotal + vatAmount).toFixed(2));
 
     return {
       subtotal,
       deliveryTotal,
-      grandTotal: subtotal + deliveryTotal,
-      hasOutOfZoneItem,
-      branchBreakdown: Object.entries(supplierFees).map(([id, data]) => ({
-        supplierId: id,
-        ...data,
-        remainingForFree: Math.max(0, data.threshold - data.branchTotal),
-      })),
+      vatAmount,
+      grandTotal,
+      remainingForFree,
     };
   }, [cart, fulfillmentType]);
 
@@ -236,99 +212,85 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
       const verifiedRef = authPayload.paymentReference.slice(0, VALIDATION_LIMITS.PAYMENT_REF_MAX);
       const verifiedStatus: PaymentStatus = authPayload.paymentStatus || 'paid';
 
-      // 2. Atomic Firestore writeBatch for inventory decrement + order persistence
+      // 2. Atomic Firestore writeBatch for inventory sync + order persistence
       const batch = writeBatch(db);
 
-      if (!hasCloudData) {
-        const seededSupIds: Record<string, boolean> = {};
-        for (const entry of cart) {
-          if (entry.item.source === 'baseline') {
-            if (!seededSupIds[entry.item.supplierId]) {
-              seededSupIds[entry.item.supplierId] = true;
-              const baseSup =
-                BASELINE_SUPPLIERS.find((s) => s.id === entry.item.supplierId) ??
-                entry.item.supplier;
-              if (baseSup) {
-                batch.set(doc(db, 'suppliers', baseSup.id), {
-                  ownerUid: user.uid,
-                  name: baseSup.name.slice(0, VALIDATION_LIMITS.NAME_MAX),
-                  branchCode: baseSup.branchCode.slice(0, VALIDATION_LIMITS.BRANCH_CODE_MAX),
-                  city: baseSup.city.slice(0, VALIDATION_LIMITS.CITY_MAX),
-                  suburb: baseSup.suburb.slice(0, VALIDATION_LIMITS.SUBURB_MAX),
-                  province: baseSup.province.slice(0, VALIDATION_LIMITS.PROVINCE_MAX),
-                  streetAddress: baseSup.streetAddress.slice(0, VALIDATION_LIMITS.STREET_ADDRESS_MAX),
-                  lat: baseSup.lat,
-                  lng: baseSup.lng,
-                  deliveryRadiusKm: baseSup.deliveryRadiusKm,
-                  deliveryFeeZAR: baseSup.deliveryFeeZAR,
-                  freeDeliveryThresholdZAR: baseSup.freeDeliveryThresholdZAR,
-                  sameDayDelivery: baseSup.sameDayDelivery,
-                  sabsCertified: baseSup.sabsCertified,
-                  rating: baseSup.rating,
-                  hours: baseSup.hours.slice(0, VALIDATION_LIMITS.HOURS_MAX),
-                  isActive: true,
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp(),
-                });
-              }
-            }
-
-            const baseItem =
-              BASELINE_INVENTORY.find((i) => i.id === entry.item.id) ?? entry.item;
-            const nextStock = Math.max(0, baseItem.stockQty - entry.quantity);
-            batch.set(doc(db, 'inventory', baseItem.id), {
-              supplierId: baseItem.supplierId,
+      const seededSupIds: Record<string, boolean> = {};
+      for (const entry of cart) {
+        if (entry.item.source === 'baseline') {
+          if (
+            entry.item.supplier?.source !== 'firestore' &&
+            !seededSupIds[entry.item.supplierId]
+          ) {
+            seededSupIds[entry.item.supplierId] = true;
+            batch.set(doc(db, 'suppliers', MAIN_SUPPLIER.id), {
               ownerUid: user.uid,
-              supplierName: baseItem.supplierName.slice(0, VALIDATION_LIMITS.NAME_MAX),
-              sku: baseItem.sku.slice(0, VALIDATION_LIMITS.SKU_MAX),
-              name: baseItem.name.slice(0, VALIDATION_LIMITS.ITEM_NAME_MAX),
-              brand: baseItem.brand.slice(0, VALIDATION_LIMITS.BRAND_MAX),
-              category: baseItem.category,
-              specs: baseItem.specs.slice(0, VALIDATION_LIMITS.SPECS_MAX),
-              unit: baseItem.unit.slice(0, VALIDATION_LIMITS.UNIT_MAX),
-              priceZAR: baseItem.priceZAR,
-              stockQty: nextStock,
-              city: baseItem.city,
-              suburb: baseItem.suburb,
-              province: baseItem.province,
-              lat: baseItem.lat,
-              lng: baseItem.lng,
-              deliveryRadiusKm: baseItem.deliveryRadiusKm,
-              deliveryFeeZAR: baseItem.deliveryFeeZAR,
+              name: MAIN_SUPPLIER.name.slice(0, VALIDATION_LIMITS.NAME_MAX),
+              branchCode: MAIN_SUPPLIER.branchCode.slice(0, VALIDATION_LIMITS.BRANCH_CODE_MAX),
+              city: MAIN_SUPPLIER.city.slice(0, VALIDATION_LIMITS.CITY_MAX),
+              suburb: MAIN_SUPPLIER.suburb.slice(0, VALIDATION_LIMITS.SUBURB_MAX),
+              province: MAIN_SUPPLIER.province.slice(0, VALIDATION_LIMITS.PROVINCE_MAX),
+              streetAddress: MAIN_SUPPLIER.streetAddress.slice(0, VALIDATION_LIMITS.STREET_ADDRESS_MAX),
+              lat: MAIN_SUPPLIER.lat,
+              lng: MAIN_SUPPLIER.lng,
+              deliveryRadiusKm: MAIN_SUPPLIER.deliveryRadiusKm,
+              deliveryFeeZAR: MAIN_SUPPLIER.deliveryFeeZAR,
+              freeDeliveryThresholdZAR: MAIN_SUPPLIER.freeDeliveryThresholdZAR,
+              sameDayDelivery: MAIN_SUPPLIER.sameDayDelivery,
+              sabsCertified: MAIN_SUPPLIER.sabsCertified,
+              rating: MAIN_SUPPLIER.rating,
+              hours: MAIN_SUPPLIER.hours.slice(0, VALIDATION_LIMITS.HOURS_MAX),
               isActive: true,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
           }
+
+          const baseItem =
+            BASELINE_INVENTORY.find((i) => i.id === entry.item.id) ?? entry.item;
+          const nextStock = Math.max(0, baseItem.stockQty - entry.quantity);
+          batch.set(doc(db, 'inventory', baseItem.id), {
+            supplierId: MAIN_SUPPLIER.id,
+            ownerUid: user.uid,
+            supplierName: MAIN_SUPPLIER.name.slice(0, VALIDATION_LIMITS.NAME_MAX),
+            sku: baseItem.sku.slice(0, VALIDATION_LIMITS.SKU_MAX),
+            name: baseItem.name.slice(0, VALIDATION_LIMITS.ITEM_NAME_MAX),
+            brand: baseItem.brand.slice(0, VALIDATION_LIMITS.BRAND_MAX),
+            category: baseItem.category,
+            specs: baseItem.specs.slice(0, VALIDATION_LIMITS.SPECS_MAX),
+            unit: baseItem.unit.slice(0, VALIDATION_LIMITS.UNIT_MAX),
+            priceZAR: baseItem.priceZAR,
+            stockQty: nextStock,
+            city: MAIN_SUPPLIER.city,
+            suburb: MAIN_SUPPLIER.suburb,
+            province: MAIN_SUPPLIER.province,
+            lat: MAIN_SUPPLIER.lat,
+            lng: MAIN_SUPPLIER.lng,
+            deliveryRadiusKm: MAIN_SUPPLIER.deliveryRadiusKm,
+            deliveryFeeZAR: MAIN_SUPPLIER.deliveryFeeZAR,
+            isActive: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
         }
       }
 
       const firstOrderRef = doc(collection(db, 'orders'));
-      const chargedBranchIds = new Set<string>();
-      const branchTotals = new Map<string, number>();
-      for (const entry of cart) {
-        branchTotals.set(
-          entry.item.supplierId,
-          (branchTotals.get(entry.item.supplierId) ?? 0) + entry.item.priceZAR * entry.quantity
-        );
-      }
 
       cart.forEach((entry, index) => {
         const orderRef = index === 0 ? firstOrderRef : doc(collection(db, 'orders'));
         const itemSubtotal = entry.item.priceZAR * entry.quantity;
-        const threshold = entry.item.supplier?.freeDeliveryThresholdZAR ?? 3000;
-        const branchTotal = branchTotals.get(entry.item.supplierId) ?? itemSubtotal;
-        let fee = 0;
-        if (
-          fulfillmentType === 'delivery' &&
-          branchTotal < threshold &&
-          !chargedBranchIds.has(entry.item.supplierId)
-        ) {
-          fee = entry.item.deliveryFeeZAR;
-          chargedBranchIds.add(entry.item.supplierId);
-        }
+        const fee = index === 0 ? summary.deliveryTotal : 0;
         const supplierOwnerUid =
-          entry.item.source === 'baseline' ? user.uid : entry.item.ownerUid;
+          entry.item.supplier?.source === 'firestore'
+            ? entry.item.supplier.ownerUid
+            : entry.item.source === 'baseline'
+            ? user.uid
+            : entry.item.ownerUid;
+
+        const linePreVat = itemSubtotal + fee;
+        const lineVat = Number((linePreVat * 0.15).toFixed(2));
+        const lineTotalInclVat = Number((linePreVat + lineVat).toFixed(2));
 
         batch.set(orderRef, {
           customerUid: user.uid,
@@ -349,7 +311,7 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
           quantity: entry.quantity,
           unitPriceZAR: entry.item.priceZAR,
           deliveryFeeZAR: fee,
-          totalZAR: itemSubtotal + fee,
+          totalZAR: lineTotalInclVat,
           distanceKm: Number(entry.item.distanceKm.toFixed(1)),
           fulfillmentType,
           paymentMethod,
@@ -388,16 +350,16 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-950/40"
+      className="fixed inset-0 z-50 flex justify-end bg-blue-950/45"
       role="dialog"
       aria-modal="true"
       aria-label="NasaElectricalSA.com checkout and online payment"
     >
-      <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col border-l border-slate-200">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+      <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col border-l border-blue-200">
+        <div className="px-5 py-4 border-b border-blue-800 bg-blue-900 text-white flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <ShoppingCart className="w-4 h-4 text-slate-900" />
-            <h2 className="text-base font-semibold text-slate-900">
+            <ShoppingCart className="w-4 h-4 text-sky-300" />
+            <h2 className="text-base font-semibold text-white">
               NasaElectricalSA.com Shopping Cart
             </h2>
           </div>
@@ -408,20 +370,20 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
               onClose();
             }}
             aria-label="Close shopping cart"
-            className="p-1.5 text-slate-500 hover:text-slate-900 rounded"
+            className="p-1.5 text-blue-200 hover:text-white rounded"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 flex items-center gap-1">
+        <div className="px-5 py-3 border-b border-blue-100 bg-blue-50/70 flex items-center gap-1">
           <button
             type="button"
             onClick={() => setDrawerTab('bag')}
             className={`flex-1 py-1.5 text-xs font-medium rounded transition-colors ${
               drawerTab === 'bag'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white text-blue-950 shadow-sm'
+                : 'text-slate-600 hover:text-blue-950'
             }`}
           >
             Shopping Cart ({bagItemCount})
@@ -431,8 +393,8 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
             onClick={() => setDrawerTab('orders')}
             className={`flex-1 py-1.5 text-xs font-medium rounded transition-colors ${
               drawerTab === 'orders'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white text-blue-950 shadow-sm'
+                : 'text-slate-600 hover:text-blue-950'
             }`}
           >
             My Orders ({orders.length})
@@ -453,7 +415,7 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => void onSignIn()}
-                  className="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-md hover:bg-slate-800"
+                  className="px-4 py-2 text-xs font-semibold bg-blue-900 text-white rounded-md hover:bg-blue-800"
                 >
                   Sign in with Google
                 </button>
@@ -476,10 +438,8 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                           {order.quantity} × {order.itemName}
                         </p>
                         <p className="text-xs text-slate-500 mt-0.5">
-                          {order.supplierName} ·{' '}
-                          {order.fulfillmentType === 'delivery'
-                            ? `Delivery (${order.distanceKm.toFixed(1)} km)`
-                            : 'Branch Pickup'}
+                          NASA Electrical (Durban) ·{' '}
+                          {order.fulfillmentType === 'delivery' ? 'Delivery' : 'Durban Pickup'}
                         </p>
                       </div>
                       <span className="font-mono tabular-nums text-xs font-bold text-slate-900 whitespace-nowrap">
@@ -532,7 +492,7 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                 Order #{confirmedReceipt.orderRef} Confirmed
               </h3>
               <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-                Real-time stock has been reserved and your dispatch request has been sent to the supplying branch.
+                Your order has been received by NASA Electrical in Durban for dispatch or collection.
               </p>
 
               <div className="mt-5 p-4 bg-slate-50 border border-slate-200 rounded-md text-left text-xs space-y-2">
@@ -567,7 +527,7 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                   </span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-slate-200">
-                  <span className="font-semibold text-slate-700">Total Authorized</span>
+                  <span className="font-semibold text-slate-700">Total Authorized (Incl. 15% VAT)</span>
                   <span className="font-mono tabular-nums font-bold text-slate-900">
                     {formatZAR(confirmedReceipt.totalZAR)}
                   </span>
@@ -591,7 +551,7 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                     setConfirmedReceipt(null);
                     onClose();
                   }}
-                  className="px-5 py-2 text-xs font-semibold bg-slate-900 text-white rounded-md hover:bg-slate-800"
+                  className="px-5 py-2 text-xs font-semibold bg-blue-900 text-white rounded-md hover:bg-blue-800"
                 >
                   Continue Shopping
                 </button>
@@ -599,20 +559,24 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
             </div>
           ) : cart.length === 0 ? (
             <div className="py-16 text-center">
-              <ShoppingCart className="w-9 h-9 text-slate-300 mx-auto mb-3" />
-              <p className="text-sm font-medium text-slate-900">Your shopping cart is empty</p>
+              <ShoppingCart className="w-9 h-9 text-blue-300 mx-auto mb-3" />
+              <p className="text-sm font-medium text-blue-950">Your shopping cart is empty</p>
               <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
-                Add stocked electrical items from nearby South African suppliers to pay online and schedule local delivery.
+                Add electrical items from NASA Electrical (Durban) to pay online and schedule delivery or collection.
               </p>
               <button
                 type="button"
                 onClick={() => {
                   onClose();
-                  document.getElementById('find-items')?.scrollIntoView({ behavior: 'smooth' });
+                  if (onBrowseCables) {
+                    onBrowseCables();
+                  } else {
+                    document.getElementById('stocked-items')?.scrollIntoView({ behavior: 'smooth' });
+                  }
                 }}
-                className="mt-5 px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-md hover:bg-slate-800"
+                className="mt-5 px-4 py-2 text-xs font-semibold bg-blue-600 text-white rounded-md hover:bg-blue-700"
               >
-                Browse Electrical Catalog
+                Browse Cables
               </button>
             </div>
           ) : (
@@ -631,22 +595,18 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                 </button>
               </div>
 
-              {fulfillmentType === 'delivery' && summary.branchBreakdown.length > 0 && (
-                <div className="p-3 rounded-md bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
-                  {summary.branchBreakdown.map((b) => (
-                    <div key={b.supplierId} className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-slate-700 truncate">{b.name}</span>
-                      {b.remainingForFree === 0 ? (
-                        <span className="font-semibold text-emerald-700 whitespace-nowrap">
-                          Free delivery unlocked
-                        </span>
-                      ) : (
-                        <span className="text-slate-600 font-mono tabular-nums whitespace-nowrap">
-                          Add {formatZAR(b.remainingForFree)} for free delivery
-                        </span>
-                      )}
-                    </div>
-                  ))}
+              {fulfillmentType === 'delivery' && (
+                <div className="p-3 rounded-md bg-blue-50/70 border border-blue-200 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-blue-950">NASA Electrical (Durban)</span>
+                  {summary.remainingForFree === 0 ? (
+                    <span className="font-semibold text-emerald-700 whitespace-nowrap">
+                      Free Durban delivery unlocked
+                    </span>
+                  ) : (
+                    <span className="text-slate-600 font-mono tabular-nums whitespace-nowrap">
+                      Add {formatZAR(summary.remainingForFree)} for free delivery
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -659,7 +619,7 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                           {item.name}
                         </p>
                         <p className="text-xs text-slate-500 mt-0.5">
-                          {item.supplierName} · {item.distanceKm.toFixed(1)} km
+                          NASA Electrical · Durban
                         </p>
                       </div>
                       <button
@@ -695,9 +655,12 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                           <Plus className="w-3 h-3" />
                         </button>
                       </div>
-                      <span className="font-mono tabular-nums text-sm font-semibold text-slate-900">
-                        {formatZAR(item.priceZAR * quantity)}
-                      </span>
+                      <div className="text-right">
+                        <span className="font-mono tabular-nums text-sm font-semibold text-slate-900">
+                          {formatZAR(item.priceZAR * quantity)}
+                        </span>
+                        <div className="text-[11px] text-slate-500">Excl. VAT</div>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -713,7 +676,7 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                       : 'text-slate-600'
                   }`}
                 >
-                  Local Delivery
+                  Durban / SA Delivery
                 </button>
                 <button
                   type="button"
@@ -724,15 +687,9 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                       : 'text-slate-600'
                   }`}
                 >
-                  Trade Counter Pickup
+                  Durban Counter Pickup
                 </button>
               </div>
-
-              {summary.hasOutOfZoneItem && fulfillmentType === 'delivery' && (
-                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2.5">
-                  One or more items are outside the supplier&apos;s standard local radius. Consider switching to Trade Counter Pickup or selecting a closer branch.
-                </p>
-              )}
 
               <form onSubmit={handleCheckout} className="space-y-3.5">
                 <div>
@@ -746,7 +703,7 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="e.g. Sipho Nkosi"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
+                    className="w-full px-3 py-2 text-sm border border-blue-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
                 <div>
@@ -760,7 +717,7 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder="e.g. 082 555 0194"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
+                    className="w-full px-3 py-2 text-sm border border-blue-200 rounded-md font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
                 <div>
@@ -776,14 +733,14 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                     value={deliveryAddress}
                     onChange={(e) => setDeliveryAddress(e.target.value)}
                     placeholder="e.g. 15 Rivonia Rd, Sandton"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
+                    className="w-full px-3 py-2 text-sm border border-blue-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
 
                 {/* Online Payment Section */}
-                <div className="pt-3 border-t border-slate-200 space-y-3">
+                <div className="pt-3 border-t border-blue-100 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-900">
+                    <span className="text-xs font-semibold text-blue-950">
                       Online Payment (ZAR)
                     </span>
                     <span className="inline-flex items-center gap-1 text-xs text-slate-500">
@@ -798,8 +755,8 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                       onClick={() => setPaymentMethod('card')}
                       className={`px-2 py-2 text-xs font-medium rounded-md border flex flex-col items-center gap-1 transition-colors ${
                         paymentMethod === 'card'
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          ? 'bg-blue-900 text-white border-blue-900'
+                          : 'bg-white text-slate-700 border-blue-200 hover:bg-blue-50'
                       }`}
                     >
                       <CreditCard className="w-3.5 h-3.5" />
@@ -810,8 +767,8 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                       onClick={() => setPaymentMethod('instant_eft')}
                       className={`px-2 py-2 text-xs font-medium rounded-md border flex flex-col items-center gap-1 transition-colors ${
                         paymentMethod === 'instant_eft'
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          ? 'bg-blue-900 text-white border-blue-900'
+                          : 'bg-white text-slate-700 border-blue-200 hover:bg-blue-50'
                       }`}
                     >
                       <Building2 className="w-3.5 h-3.5" />
@@ -822,8 +779,8 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                       onClick={() => setPaymentMethod('trade_eft')}
                       className={`px-2 py-2 text-xs font-medium rounded-md border flex flex-col items-center gap-1 transition-colors ${
                         paymentMethod === 'trade_eft'
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          ? 'bg-blue-900 text-white border-blue-900'
+                          : 'bg-white text-slate-700 border-blue-200 hover:bg-blue-50'
                       }`}
                     >
                       <FileText className="w-3.5 h-3.5" />
@@ -932,17 +889,21 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
 
                 <div className="pt-3 border-t border-slate-200 space-y-1.5 text-sm">
                   <div className="flex justify-between text-slate-600">
-                    <span>Items Subtotal</span>
+                    <span>Items Subtotal (Excl. VAT)</span>
                     <span className="font-mono tabular-nums">{formatZAR(summary.subtotal)}</span>
                   </div>
                   <div className="flex justify-between text-slate-600">
-                    <span>Delivery Fee</span>
+                    <span>Delivery Fee (Excl. VAT)</span>
                     <span className="font-mono tabular-nums">
                       {summary.deliveryTotal === 0 ? 'Free' : formatZAR(summary.deliveryTotal)}
                     </span>
                   </div>
-                  <div className="flex justify-between font-semibold text-slate-900 pt-1.5 border-t border-slate-100">
-                    <span>Total (Incl. VAT)</span>
+                  <div className="flex justify-between text-slate-600">
+                    <span>VAT (15%)</span>
+                    <span className="font-mono tabular-nums">{formatZAR(summary.vatAmount)}</span>
+                  </div>
+                  <div className="flex justify-between font-semibold text-blue-950 pt-1.5 border-t border-slate-200">
+                    <span>Total (Incl. 15% VAT)</span>
                     <span className="font-mono tabular-nums">{formatZAR(summary.grandTotal)}</span>
                   </div>
                 </div>
@@ -950,15 +911,15 @@ export const OrderDrawer: React.FC<OrderDrawerProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full py-2.5 px-4 text-sm font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 disabled:opacity-60 transition-colors"
+                  className="w-full py-2.5 px-4 text-sm font-semibold bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-60 transition-colors"
                 >
                   {!user
-                    ? 'Sign in with Google to Pay & Reserve'
+                    ? 'Sign in with Google to Pay & Place Order'
                     : submitting
                     ? 'Authorizing Payment...'
                     : paymentMethod === 'trade_eft'
-                    ? `Reserve Stock (${formatZAR(summary.grandTotal)} Trade EFT)`
-                    : `Pay ${formatZAR(summary.grandTotal)} & Reserve Stock`}
+                    ? `Place Order (${formatZAR(summary.grandTotal)} Trade EFT)`
+                    : `Pay ${formatZAR(summary.grandTotal)} & Place Order`}
                 </button>
               </form>
             </div>

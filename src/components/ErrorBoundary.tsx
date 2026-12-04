@@ -39,16 +39,16 @@ export class ErrorBoundary extends React.Component<Props, State> {
       }
 
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white border border-slate-200 rounded-lg p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-slate-900 mb-2">
+        <div className="min-h-screen bg-blue-50/40 flex items-center justify-center p-6">
+          <div className="max-w-lg w-full bg-white border border-blue-200 rounded-lg p-6 shadow-sm">
+            <h2 className="text-lg font-semibold text-blue-950 mb-2">
               Unable to load workspace data
             </h2>
             <p className="text-sm text-slate-600 mb-4 leading-relaxed">{friendly}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 transition-colors"
+              className="px-4 py-2 text-sm font-medium bg-blue-900 text-white rounded-md hover:bg-blue-800 transition-colors"
             >
               Reload Application
             </button>

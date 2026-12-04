@@ -1,24 +1,7 @@
-export type ElectricalCategory =
-  | 'mcb-breakers'
-  | 'mccb-breakers'
-  | 'db-boards'
-  | 'cables-wiring'
-  | 'lighting'
-  | 'conduit-accessories'
-  | 'switchgear-breakers'
-  | 'vsd-drives'
-  | 'tools-testing';
+export type ElectricalCategory = 'cables-wiring';
 
 export const CATEGORY_LABELS: Record<ElectricalCategory, string> = {
-  'mcb-breakers': 'MCB Breakers',
-  'mccb-breakers': 'MCCB Breakers',
-  'db-boards': "DB's",
   'cables-wiring': 'Cables',
-  'lighting': 'LED Lights',
-  'conduit-accessories': 'Electrical Accessories',
-  'switchgear-breakers': 'Switch Gear',
-  'vsd-drives': 'VSD Drives',
-  'tools-testing': 'Testers & Tools',
 };
 
 export const VALIDATION_LIMITS = {

@@ -34,6 +34,95 @@ const ALLOWED_SA_BANKS = new Set([
   'Investec',
 ]);
 
+const ADMIN_EMAIL = 'bradley.kznelectricalsuppliers@gmail.com';
+const DATA_DIR = path.resolve(__dirname, '.data');
+const CALLBACKS_FILE = path.resolve(DATA_DIR, 'callbacks.json');
+const ALLOWED_NETWORKS = new Set(['Vodacom', 'MTN', 'Cell C', 'Telkom', 'Other']);
+
+interface CallbackRequestRecord {
+  id: string;
+  phone: string;
+  name: string;
+  network: string;
+  topic: string;
+  status: 'pending' | 'called';
+  createdAt: string;
+  calledAt?: string;
+}
+
+const callbackRateMap = new Map<string, number[]>();
+
+function isRateLimited(ipKey: string, maxRequests = 10, windowMs = 10 * 60 * 1000): boolean {
+  const now = Date.now();
+  const recent = (callbackRateMap.get(ipKey) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= maxRequests) {
+    callbackRateMap.set(ipKey, recent);
+    return true;
+  }
+  recent.push(now);
+  callbackRateMap.set(ipKey, recent);
+  return false;
+}
+
+function readCallbacks(): CallbackRequestRecord[] {
+  try {
+    if (!fs.existsSync(CALLBACKS_FILE)) {
+      return [];
+    }
+    const raw = fs.readFileSync(CALLBACKS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CallbackRequestRecord[]) : [];
+  } catch (err) {
+    console.warn('Unable to read callbacks file:', err);
+    return [];
+  }
+}
+
+function writeCallbacks(records: CallbackRequestRecord[]): void {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(CALLBACKS_FILE, JSON.stringify(records.slice(0, 200), null, 2), 'utf-8');
+}
+
+async function verifyAdminFromAuthHeader(
+  authHeader: string | undefined
+): Promise<{ ok: true; uid: string; email: string } | { ok: false; status: number; error: string }> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return { ok: false, status: 401, error: 'Authentication required.' };
+  }
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken) {
+    return { ok: false, status: 401, error: 'Invalid authentication token.' };
+  }
+  const firebaseApiKey = getFirebaseApiKey();
+  if (!firebaseApiKey) {
+    return { ok: false, status: 503, error: 'Authentication service is not configured.' };
+  }
+
+  const lookupResp = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    }
+  );
+  if (!lookupResp.ok) {
+    return { ok: false, status: 401, error: 'Session expired. Please sign in again.' };
+  }
+  const lookupData = (await lookupResp.json()) as {
+    users?: Array<{ localId: string; email?: string; emailVerified?: boolean }>;
+  };
+  const verifiedUser = lookupData.users?.[0];
+  if (!verifiedUser?.localId || verifiedUser.emailVerified !== true) {
+    return { ok: false, status: 403, error: 'Verified Google account required.' };
+  }
+  const email = (verifiedUser.email || '').toLowerCase();
+  if (email !== ADMIN_EMAIL) {
+    return { ok: false, status: 403, error: 'Branch Manager access only.' };
+  }
+  return { ok: true, uid: verifiedUser.localId, email };
+}
+
 function getGenAIClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -146,6 +235,109 @@ async function startServer() {
       directPhone: '0765788123',
       receivedAt: new Date().toISOString(),
     });
+  });
+
+  app.post('/api/callbacks', (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(clientIp)) {
+      return res.status(429).json({
+        error: 'Too many callback requests from this connection. Please wait a few minutes or dial Please Call Me.',
+      });
+    }
+
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const network = typeof req.body?.network === 'string' ? req.body.network.trim() : 'Other';
+    const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : 'Free Callback Request';
+
+    const digitsOnly = phone.replace(/\D/g, '');
+    if (!/^[0-9+\s()-]{8,24}$/.test(phone) || digitsOnly.length < 9 || digitsOnly.length > 15) {
+      return res.status(400).json({
+        error: 'Please enter a valid 10-digit South African phone number (e.g. 082 555 0194).',
+      });
+    }
+    if (name.length > 100) {
+      return res.status(400).json({ error: 'Name must be 100 characters or fewer.' });
+    }
+    if (topic.length > 120) {
+      return res.status(400).json({ error: 'Topic must be 120 characters or fewer.' });
+    }
+
+    const safeNetwork = ALLOWED_NETWORKS.has(network) ? network : 'Other';
+    const callbackRef = `NASA-CB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const record: CallbackRequestRecord = {
+      id: callbackRef,
+      phone,
+      name: name || 'Store Customer',
+      network: safeNetwork,
+      topic: topic || 'Free Callback Request',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+
+    try {
+      const existing = readCallbacks();
+      writeCallbacks([record, ...existing]);
+    } catch (err) {
+      console.error('Failed to persist callback request:', err);
+      return res.status(500).json({ error: 'Unable to save callback request right now.' });
+    }
+
+    return res.json({
+      received: true,
+      callbackRef,
+      branchManager: 'Bradley',
+      directPhone: '0765788123',
+      createdAt: record.createdAt,
+    });
+  });
+
+  app.get('/api/callbacks', async (req, res) => {
+    try {
+      const authResult = await verifyAdminFromAuthHeader(req.headers.authorization);
+      if (authResult.ok === false) {
+        return res.status(authResult.status).json({ error: authResult.error });
+      }
+      const records = readCallbacks();
+      return res.json({ callbacks: records });
+    } catch (err) {
+      console.error('Error listing callbacks:', err);
+      return res.status(500).json({ error: 'Unable to load callback requests.' });
+    }
+  });
+
+  app.patch('/api/callbacks/:id', async (req, res) => {
+    try {
+      const authResult = await verifyAdminFromAuthHeader(req.headers.authorization);
+      if (authResult.ok === false) {
+        return res.status(authResult.status).json({ error: authResult.error });
+      }
+      const id = String(req.params.id || '').trim();
+      if (!/^NASA-CB-[A-F0-9]{6}$/.test(id)) {
+        return res.status(400).json({ error: 'Invalid callback reference ID.' });
+      }
+      const nextStatus = req.body?.status;
+      if (nextStatus !== 'pending' && nextStatus !== 'called') {
+        return res.status(400).json({ error: 'Status must be pending or called.' });
+      }
+
+      const records = readCallbacks();
+      const idx = records.findIndex((item) => item.id === id);
+      if (idx === -1) {
+        return res.status(404).json({ error: 'Callback request not found.' });
+      }
+
+      records[idx] = {
+        ...records[idx],
+        status: nextStatus,
+        calledAt: nextStatus === 'called' ? new Date().toISOString() : undefined,
+      };
+      writeCallbacks(records);
+      return res.json({ callback: records[idx] });
+    } catch (err) {
+      console.error('Error updating callback:', err);
+      return res.status(500).json({ error: 'Unable to update callback status.' });
+    }
   });
 
   app.post('/api/payments/authorize', async (req, res) => {

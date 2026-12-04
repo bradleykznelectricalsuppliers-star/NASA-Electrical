@@ -3,7 +3,7 @@ import { User } from 'firebase/auth';
 import { collection, deleteDoc, doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { MessageSquarePlus, Star, Trash2 } from 'lucide-react';
 import { db } from '../firebase';
-import { BASELINE_SUPPLIERS } from '../data/saCatalog';
+import { MAIN_SUPPLIER } from '../data/saCatalog';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
 import {
   DeliverySpeedRating,
@@ -37,13 +37,10 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
   orders,
   user,
   onSignIn,
-  hasCloudData,
 }) => {
-  const [filterSupplierId, setFilterSupplierId] = useState<string>('all');
   const [filterRating, setFilterRating] = useState<number>(0);
 
   // Review submission form state
-  const [supplierId, setSupplierId] = useState<string>(suppliers[0]?.id || 'sup_jhb_selby');
   const [authorName, setAuthorName] = useState<string>(user?.displayName || '');
   const [rating, setRating] = useState<number>(5);
   const [deliverySpeed, setDeliverySpeed] = useState<DeliverySpeedRating>('Same-Day');
@@ -52,6 +49,8 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const mainSupplier = suppliers.find((s) => s.id === MAIN_SUPPLIER.id) ?? MAIN_SUPPLIER;
 
   const stats = useMemo(() => {
     const total = reviews.length;
@@ -72,11 +71,10 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
 
   const filteredReviews = useMemo(() => {
     return reviews.filter((r) => {
-      if (filterSupplierId !== 'all' && r.supplierId !== filterSupplierId) return false;
       if (filterRating > 0 && r.rating !== filterRating) return false;
       return true;
     });
-  }, [reviews, filterSupplierId, filterRating]);
+  }, [reviews, filterRating]);
 
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,15 +86,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
     setSubmitError(null);
     setSubmitMessage(null);
 
-    const targetSup =
-      suppliers.find((s) => s.id === supplierId) ||
-      BASELINE_SUPPLIERS.find((s) => s.id === supplierId) ||
-      suppliers[0];
-
-    if (!targetSup) {
-      setSubmitError('Please select a South African supplier branch to review.');
-      return;
-    }
+    const targetSup = mainSupplier;
 
     const cleanAuthor = (authorName.trim() || user.displayName || 'Verified Buyer').slice(
       0,
@@ -122,8 +112,8 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
     try {
       const batch = writeBatch(db);
 
-      // Ensure referenced supplier exists in Firestore if catalog hasn't been seeded yet
-      if (!hasCloudData && targetSup.source === 'baseline') {
+      // Ensure referenced main supplier exists in Firestore if not seeded yet
+      if (targetSup.source !== 'firestore') {
         batch.set(doc(db, 'suppliers', targetSup.id), {
           ownerUid: user.uid,
           name: targetSup.name.slice(0, VALIDATION_LIMITS.NAME_MAX),
@@ -191,41 +181,27 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
   };
 
   return (
-    <section id="reviews" className="py-12 border-t border-slate-200 bg-white">
+    <section id="reviews" className="py-12 border-t border-blue-100 bg-white">
       <div className="max-w-7xl mx-auto px-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div>
-            <p className="text-xs font-medium text-amber-700 mb-1.5">
+            <p className="text-xs font-semibold text-blue-700 mb-1.5">
               Verified South African Buyer Feedback
             </p>
-            <h2 className="text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
-              Customer Experience &amp; Supplier Reviews
+            <h2 className="text-2xl md:text-3xl font-bold text-blue-950 tracking-tight">
+              Customer Reviews · NASA Electrical (Durban)
             </h2>
             <p className="text-sm text-slate-600 mt-1.5 max-w-2xl">
-              Read real contractor and homeowner feedback on stock accuracy, ZAR trade pricing, and local delivery speed across NasaElectricalSA.com partner branches.
+              Read contractor and homeowner feedback on ZAR trade pricing, SABS quality, and delivery speed from NASA Electrical in Durban.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <select
-              aria-label="Filter reviews by supplier branch"
-              value={filterSupplierId}
-              onChange={(e) => setFilterSupplierId(e.target.value)}
-              className="bg-slate-50 border border-slate-200 rounded-md px-3 py-2 text-xs font-medium text-slate-800"
-            >
-              <option value="all">All SA Suppliers ({reviews.length})</option>
-              {suppliers.map((sup) => (
-                <option key={sup.id} value={sup.id}>
-                  {sup.name} ({sup.city})
-                </option>
-              ))}
-            </select>
-
-            <select
               aria-label="Filter reviews by star rating"
               value={filterRating}
               onChange={(e) => setFilterRating(Number(e.target.value))}
-              className="bg-slate-50 border border-slate-200 rounded-md px-3 py-2 text-xs font-medium text-slate-800"
+              className="bg-blue-50/50 border border-blue-200 rounded-md px-3 py-2 text-xs font-medium text-blue-950 focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               <option value={0}>All Ratings</option>
               <option value={5}>5 Stars Only</option>
@@ -240,9 +216,9 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left Column: Rating Breakdown + Review Feed */}
           <div className="lg:col-span-7 space-y-6">
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-5 grid grid-cols-1 sm:grid-cols-12 gap-6 items-center">
-              <div className="sm:col-span-4 sm:border-r sm:border-slate-200 sm:pr-4">
-                <div className="font-mono tabular-nums text-4xl font-bold text-slate-900">
+            <div className="bg-blue-50/50 border border-blue-200 rounded-lg p-5 grid grid-cols-1 sm:grid-cols-12 gap-6 items-center">
+              <div className="sm:col-span-4 sm:border-r sm:border-blue-200 sm:pr-4">
+                <div className="font-mono tabular-nums text-4xl font-bold text-blue-950">
                   {stats.average.toFixed(1)}
                   <span className="text-base font-normal text-slate-500"> / 5.0</span>
                 </div>
@@ -252,8 +228,8 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
                       key={star}
                       className={`w-4 h-4 ${
                         star <= Math.round(stats.average)
-                          ? 'fill-amber-500 text-amber-500'
-                          : 'text-slate-300'
+                          ? 'fill-blue-600 text-blue-600'
+                          : 'text-blue-200'
                       }`}
                     />
                   ))}
@@ -266,16 +242,16 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
               <div className="sm:col-span-8 space-y-1.5">
                 {stats.breakdown.map((row) => (
                   <div key={row.star} className="flex items-center gap-3 text-xs">
-                    <span className="w-8 font-mono tabular-nums text-slate-700 font-medium">
+                    <span className="w-8 font-mono tabular-nums text-blue-950 font-medium">
                       {row.star} ★
                     </span>
-                    <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
+                    <div className="flex-1 h-2 bg-blue-100 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-amber-500 rounded-full transition-all"
+                        className="h-full bg-blue-600 rounded-full transition-all"
                         style={{ width: `${row.pct}%` }}
                       />
                     </div>
-                    <span className="w-10 text-right font-mono tabular-nums text-slate-500">
+                    <span className="w-10 text-right font-mono tabular-nums text-slate-600">
                       {row.count}
                     </span>
                   </div>
@@ -284,23 +260,22 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
             </div>
 
             {filteredReviews.length === 0 ? (
-              <div className="border border-slate-200 rounded-lg p-8 text-center">
-                <p className="text-sm font-medium text-slate-900">
-                  No reviews match the selected supplier or star filter.
+              <div className="border border-blue-200 rounded-lg p-8 text-center">
+                <p className="text-sm font-medium text-blue-950">
+                  No reviews match the selected star filter.
                 </p>
                 <button
                   type="button"
                   onClick={() => {
-                    setFilterSupplierId('all');
                     setFilterRating(0);
                   }}
-                  className="mt-3 px-4 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800"
+                  className="mt-3 px-4 py-1.5 text-xs font-medium bg-blue-900 text-white rounded-md hover:bg-blue-800"
                 >
                   Show All Reviews
                 </button>
               </div>
             ) : (
-              <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white">
+              <div className="divide-y divide-blue-100 border border-blue-200 rounded-lg bg-white">
                 {filteredReviews.map((review) => {
                   const canDelete =
                     Boolean(user) &&
@@ -318,8 +293,8 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
                                   key={star}
                                   className={`w-3.5 h-3.5 ${
                                     star <= review.rating
-                                      ? 'fill-amber-500 text-amber-500'
-                                      : 'text-slate-300'
+                                      ? 'fill-blue-600 text-blue-600'
+                                      : 'text-blue-200'
                                   }`}
                                 />
                               ))}
@@ -330,7 +305,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
                             {review.verifiedPurchase && (
                               <>
                                 <span aria-hidden="true" className="text-slate-300">·</span>
-                                <span className="text-xs font-medium text-emerald-700">
+                                <span className="text-xs font-medium text-blue-700">
                                   Verified Order
                                 </span>
                               </>
@@ -380,33 +355,20 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
           </div>
 
           {/* Right Column: Submit Customer Review Form */}
-          <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-lg p-6">
+          <div className="lg:col-span-5 bg-blue-50/50 border border-blue-200 rounded-lg p-6">
             <div className="flex items-center gap-2 mb-1">
-              <MessageSquarePlus className="w-4 h-4 text-amber-700" />
-              <h3 className="text-base font-semibold text-slate-900">
+              <MessageSquarePlus className="w-4 h-4 text-blue-600" />
+              <h3 className="text-base font-semibold text-blue-950">
                 Share Your Experience
               </h3>
             </div>
             <p className="text-xs text-slate-600 mb-5">
-              Rate a South African electrical supplier on stock accuracy, pricing, and delivery speed.
+              Rate NASA Electrical (Durban) on service, pricing, SABS quality, and delivery speed.
             </p>
 
             <form onSubmit={handleSubmitReview} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Supplier Branch Reviewed
-                </label>
-                <select
-                  value={supplierId}
-                  onChange={(e) => setSupplierId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md"
-                >
-                  {suppliers.map((sup) => (
-                    <option key={sup.id} value={sup.id}>
-                      {sup.name} — {sup.suburb}, {sup.city}
-                    </option>
-                  ))}
-                </select>
+              <div className="px-3 py-2 rounded-md bg-white border border-blue-200 text-xs text-blue-950">
+                Reviewing: <span className="font-semibold">NASA Electrical — Durban, KwaZulu-Natal</span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -426,8 +388,8 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
                         <Star
                           className={`w-5 h-5 ${
                             star <= rating
-                              ? 'fill-amber-500 text-amber-500'
-                              : 'text-slate-300'
+                              ? 'fill-blue-600 text-blue-600'
+                              : 'text-blue-200'
                           }`}
                         />
                       </button>
@@ -505,7 +467,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
                 </p>
               )}
               {submitMessage && (
-                <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2.5">
+                <p className="text-xs text-blue-900 bg-blue-50 border border-blue-200 rounded p-2.5">
                   {submitMessage}
                 </p>
               )}
@@ -513,7 +475,7 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-2.5 px-4 text-sm font-semibold bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-60 transition-colors"
+                className="w-full py-2.5 px-4 text-sm font-semibold bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-60 transition-colors"
               >
                 {!user
                   ? 'Sign in with Google to Post Review'

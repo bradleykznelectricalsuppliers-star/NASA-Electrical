@@ -1,344 +1,260 @@
 import React, { useMemo } from 'react';
-import { ArrowRight, CheckCircle2, Plus } from 'lucide-react';
+import { Minus, Plus, ShoppingCart, Truck, X } from 'lucide-react';
 import { formatZAR } from '../data/saCatalog';
 import {
-  CATEGORY_LABELS,
+  CartEntry,
   ElectricalCategory,
   EnrichedInventoryItem,
 } from '../types/electrical';
-
-interface StockedCategoryConfig {
-  id: ElectricalCategory;
-  code: string;
-  specSummary: string;
-  keyLines: string;
-}
-
-const STOCKED_DEPARTMENT_LIST: StockedCategoryConfig[] = [
-  {
-    id: 'mcb-breakers',
-    code: '01',
-    specSummary: 'SANS 60898 · 6kA & 10kA Curve C DIN-Rail',
-    keyLines: 'Single-pole & 3-pole miniature circuit breakers (10A–63A) from CBI-electric and Schneider Acti9.',
-  },
-  {
-    id: 'mccb-breakers',
-    code: '02',
-    specSummary: 'IEC 60947-2 · 25kA–36kA 3-Pole Industrial',
-    keyLines: 'Adjustable thermal-magnetic moulded case breakers (100A–250A) for main incomers and panels.',
-  },
-  {
-    id: 'db-boards',
-    code: '03',
-    specSummary: 'CoC Compliant · Flush & Surface Enclosures',
-    keyLines: '12-way & 18-way steel and insulated distribution boards with brass earth/neutral bars.',
-  },
-  {
-    id: 'cables-wiring',
-    code: '04',
-    specSummary: 'SABS 1507 Copper · 300/500V & 600/1000V',
-    keyLines: 'Twin & Earth (1.5–4mm²), UV Surfix rolls, and 4-core SWA steel wire armoured underground cable.',
-  },
-  {
-    id: 'lighting',
-    code: '05',
-    specSummary: 'IP65 Coastal & 4000K Commercial LED',
-    keyLines: 'High-output 100W security LED floodlights, flicker-free recessed office panels, and drivers.',
-  },
-  {
-    id: 'conduit-accessories',
-    code: '06',
-    specSummary: 'SABS 950 & SANS 164 · Contractor Bulk',
-    keyLines: '20mm heavy-duty PVC electrical conduit bundles, Veti 4×4 double sockets, saddles, and glands.',
-  },
-  {
-    id: 'switchgear-breakers',
-    code: '07',
-    specSummary: 'SANS 556-1 & SANS 10142-1 Protection',
-    keyLines: '63A 30mA earth leakage units, Type 2 40kA AC surge arrestors, and generator changeover switches.',
-  },
-  {
-    id: 'vsd-drives',
-    code: '08',
-    specSummary: 'Single-to-3-Phase & 380V Vector Control',
-    keyLines: 'WEG CFW300 and Schneider Altivar variable speed drives (2.2kW–7.5kW) for pumps, fans, and motors.',
-  },
-];
+import { ProductVisual } from './ProductVisual';
 
 interface StockedCategoriesSectionProps {
   items: EnrichedInventoryItem[];
   activeCategory: 'all' | ElectricalCategory;
+  searchQuery: string;
+  onClearSearch: () => void;
   onSelectCategory: (category: 'all' | ElectricalCategory) => void;
   onAddItemInCategory: (category: ElectricalCategory) => void;
+  cart: CartEntry[];
+  onAddToCart: (item: EnrichedInventoryItem) => void;
+  onUpdateCartQty: (itemId: string, nextQty: number) => void;
+  onOpenCart: () => void;
 }
 
-const CategoryIcon: React.FC<{ category: ElectricalCategory }> = ({ category }) => {
-  switch (category) {
-    case 'mcb-breakers':
-      return (
-        <svg viewBox="0 0 40 40" className="w-8 h-8 text-slate-800" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <rect x="12" y="4" width="16" height="32" rx="2" />
-          <line x1="12" y1="12" x2="28" y2="12" />
-          <line x1="12" y1="28" x2="28" y2="28" />
-          <rect x="16" y="16" width="8" height="8" rx="1" stroke="#d97706" />
-        </svg>
-      );
-    case 'mccb-breakers':
-      return (
-        <svg viewBox="0 0 40 40" className="w-8 h-8 text-slate-800" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <rect x="6" y="4" width="28" height="32" rx="2" />
-          <line x1="15" y1="4" x2="15" y2="36" />
-          <line x1="25" y1="4" x2="25" y2="36" />
-          <rect x="12" y="15" width="16" height="9" rx="1" fill="white" stroke="#d97706" />
-        </svg>
-      );
-    case 'db-boards':
-      return (
-        <svg viewBox="0 0 40 40" className="w-8 h-8 text-slate-800" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <rect x="4" y="6" width="32" height="28" rx="2" />
-          <line x1="9" y1="13" x2="31" y2="13" />
-          <rect x="9" y="17" width="6" height="11" rx="1" />
-          <rect x="17" y="17" width="6" height="11" rx="1" />
-          <rect x="25" y="17" width="6" height="11" rx="1" stroke="#d97706" />
-        </svg>
-      );
-    case 'cables-wiring':
-      return (
-        <svg viewBox="0 0 40 40" className="w-8 h-8 text-slate-800" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <circle cx="20" cy="20" r="13" />
-          <circle cx="20" cy="20" r="7" />
-          <circle cx="17" cy="18" r="1.5" stroke="#d97706" />
-          <circle cx="23" cy="18" r="1.5" stroke="#d97706" />
-          <circle cx="20" cy="23" r="1.5" stroke="#d97706" />
-        </svg>
-      );
-    case 'lighting':
-      return (
-        <svg viewBox="0 0 40 40" className="w-8 h-8 text-slate-800" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <rect x="7" y="8" width="26" height="14" rx="2" />
-          <line x1="12" y1="15" x2="28" y2="15" stroke="#d97706" />
-          <line x1="14" y1="26" x2="11" y2="33" />
-          <line x1="20" y1="26" x2="20" y2="34" />
-          <line x1="26" y1="26" x2="29" y2="33" />
-        </svg>
-      );
-    case 'conduit-accessories':
-      return (
-        <svg viewBox="0 0 40 40" className="w-8 h-8 text-slate-800" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <path d="M6 14 H26 A6 6 0 0 1 32 20 V34" />
-          <path d="M6 20 H24 A2 2 0 0 1 26 22 V34" />
-          <rect x="11" y="11" width="7" height="12" rx="1" stroke="#d97706" />
-        </svg>
-      );
-    case 'switchgear-breakers':
-      return (
-        <svg viewBox="0 0 40 40" className="w-8 h-8 text-slate-800" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <rect x="8" y="6" width="24" height="28" rx="2" />
-          <path d="M21 12 L15 21 H20 L18 28 L25 19 H20 Z" stroke="#d97706" />
-        </svg>
-      );
-    case 'vsd-drives':
-      return (
-        <svg viewBox="0 0 40 40" className="w-8 h-8 text-slate-800" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <rect x="8" y="5" width="24" height="30" rx="2" />
-          <rect x="12" y="9" width="16" height="8" rx="1" stroke="#d97706" />
-          <circle cx="20" cy="25" r="4.5" />
-          <line x1="13" y1="32" x2="27" y2="32" />
-        </svg>
-      );
-    default:
-      return null;
-  }
-};
+const CablesIcon: React.FC = () => (
+  <svg viewBox="0 0 40 40" className="w-8 h-8 text-blue-950" fill="none" stroke="currentColor" strokeWidth="1.6">
+    <circle cx="20" cy="20" r="13" />
+    <circle cx="20" cy="20" r="7" />
+    <circle cx="17" cy="18" r="1.5" stroke="#2563eb" />
+    <circle cx="23" cy="18" r="1.5" stroke="#2563eb" />
+    <circle cx="20" cy="23" r="1.5" stroke="#2563eb" />
+  </svg>
+);
 
 export const StockedCategoriesSection: React.FC<StockedCategoriesSectionProps> = ({
   items,
-  activeCategory,
-  onSelectCategory,
+  searchQuery,
+  onClearSearch,
   onAddItemInCategory,
+  cart,
+  onAddToCart,
+  onUpdateCartQty,
+  onOpenCart,
 }) => {
-  const statsByCategory = useMemo(() => {
-    const map: Record<
-      string,
-      {
-        skuCount: number;
-        totalUnits: number;
-        minPriceZAR: number | null;
-        sampleItems: EnrichedInventoryItem[];
-      }
-    > = {};
+  const cableItems = useMemo(
+    () =>
+      items
+        .filter((i) => i.category === 'cables-wiring')
+        .sort((a, b) => a.priceZAR - b.priceZAR),
+    [items]
+  );
 
-    for (const dept of STOCKED_DEPARTMENT_LIST) {
-      const catItems = items
-        .filter((i) => i.category === dept.id)
-        .sort((a, b) => a.priceZAR - b.priceZAR);
-      const totalUnits = catItems.reduce((sum, i) => sum + i.stockQty, 0);
-      map[dept.id] = {
-        skuCount: catItems.length,
-        totalUnits,
-        minPriceZAR: catItems.length > 0 ? catItems[0].priceZAR : null,
-        sampleItems: catItems.slice(0, 2),
-      };
-    }
-    return map;
-  }, [items]);
+  const minPriceZAR = cableItems.length > 0 ? cableItems[0].priceZAR : null;
+  const trimmedQuery = searchQuery.trim().toLowerCase();
 
-  const handleBrowseCategory = (cat: 'all' | ElectricalCategory) => {
-    onSelectCategory(cat);
-    const el = document.getElementById('find-items');
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+  const visibleItems = useMemo(() => {
+    if (!trimmedQuery) return cableItems;
+    return cableItems.filter((item) => {
+      const hay = `${item.name} ${item.brand} ${item.sku} ${item.specs} ${item.unit}`.toLowerCase();
+      return hay.includes(trimmedQuery);
+    });
+  }, [cableItems, trimmedQuery]);
 
   return (
-    <section id="stocked-items" className="py-12 border-b border-slate-200 bg-white">
+    <section id="stocked-items" className="py-12 border-b border-blue-100 bg-blue-50/40">
       <div className="max-w-7xl mx-auto px-6">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
           <div>
-            <p className="text-xs font-medium text-amber-700 mb-1.5">
-              Electrical Items We Stock · 8 Core Trade Departments
+            <p className="text-xs font-semibold text-blue-700 mb-1.5">
+              NASA Electrical · Durban · Category: Cables
             </p>
-            <h2 className="text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
-              Browse Stocked South African Electrical Equipment
+            <h2 className="text-2xl md:text-3xl font-bold text-blue-950 tracking-tight">
+              Cables (100 Meter Rolls)
             </h2>
             <p className="mt-2 text-sm text-slate-600 max-w-2xl leading-relaxed">
-              Select any department below to inspect live branch stock or add your own SKUs, specs, and ZAR trade pricing directly into that category.
+              Browse NASA Cables With SABS Approval supplied by NASA Electrical in Durban. All prices exclude 15% VAT (added at cart checkout).
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => onAddItemInCategory('mcb-breakers')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap"
+              onClick={() => onAddItemInCategory('cables-wiring')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Add Your Own Item</span>
+              <span>Add Cable Item</span>
             </button>
-            <button
-              type="button"
-              onClick={() => handleBrowseCategory('all')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold border border-slate-300 bg-slate-50 text-slate-900 rounded-md hover:bg-slate-100 transition-colors whitespace-nowrap"
-            >
-              <span>View Live Stock ({items.length} SKUs)</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            {trimmedQuery && (
+              <button
+                type="button"
+                onClick={onClearSearch}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold border border-blue-200 bg-white text-blue-900 rounded-md hover:bg-blue-50 transition-colors whitespace-nowrap"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Clear Search</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {STOCKED_DEPARTMENT_LIST.map((dept) => {
-            const stats = statsByCategory[dept.id];
-            const isSelected = activeCategory === dept.id;
-            const title = CATEGORY_LABELS[dept.id];
+        {/* Single Category Summary Banner */}
+        <div className="bg-white border border-blue-200 rounded-lg p-5 mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 rounded-md border border-blue-200 bg-blue-50/70 flex items-center justify-center shrink-0">
+              <CablesIcon />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-lg font-bold text-blue-950 tracking-tight">Cables</h3>
+                <span className="text-xs font-mono text-blue-700 font-semibold">
+                  · SABS 1507 Copper · 100m Rolls
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 mt-1">
+                1mm–6mm House Wire (100m rolls) and 1.5mm–2.5mm UV-resistant Surfix surface cable rolls.
+              </p>
+            </div>
+          </div>
 
-            return (
-              <article
-                key={dept.id}
-                className={`rounded-lg border p-5 flex flex-col justify-between transition-all duration-150 ${
-                  isSelected
-                    ? 'border-amber-600 bg-amber-50/40 ring-1 ring-amber-600'
-                    : 'border-slate-200 bg-slate-50/50 hover:bg-white hover:border-slate-300'
-                }`}
+          <div className="flex items-center gap-4 text-xs font-mono tabular-nums shrink-0">
+            <span className="text-blue-950 font-semibold">{cableItems.length} items</span>
+            {minPriceZAR !== null && (
+              <>
+                <span aria-hidden="true" className="text-blue-200">·</span>
+                <span className="text-blue-700 font-semibold">
+                  From {formatZAR(minPriceZAR)} Excl. VAT
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Cables Product Grid */}
+        {visibleItems.length === 0 ? (
+          <div className="bg-white border border-blue-200 rounded-lg p-8 text-center">
+            <p className="text-sm font-semibold text-blue-950">
+              {trimmedQuery
+                ? `No cables match "${searchQuery.trim()}"`
+                : 'No cable items added yet'}
+            </p>
+            <p className="text-xs text-slate-500 mt-1 mb-4">
+              {trimmedQuery
+                ? 'Clear your search filter to view all stocked 100m cable rolls.'
+                : 'Add your cable SKUs and ZAR pricing below.'}
+            </p>
+            {trimmedQuery ? (
+              <button
+                type="button"
+                onClick={onClearSearch}
+                className="px-4 py-2 text-xs font-semibold bg-blue-900 text-white rounded-md hover:bg-blue-800"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <div className="w-11 h-11 rounded-md border border-slate-200 bg-white flex items-center justify-center shrink-0">
-                        <CategoryIcon category={dept.id} />
+                Show All Cables
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onAddItemInCategory('cables-wiring')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-600 text-white rounded-md hover:bg-blue-700"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Cable Item</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {visibleItems.map((item) => {
+              const cartEntry = cart.find((c) => c.item.id === item.id);
+              return (
+                <article
+                  key={item.id}
+                  className="group bg-white border border-blue-200 rounded-lg overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
+                >
+                  <div>
+                    <ProductVisual category={item.category} name={item.name} />
+                    <div className="p-5">
+                      <div className="flex items-center gap-1.5 text-xs text-slate-500 truncate">
+                        <span className="font-medium text-blue-900">{item.brand}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono">{item.sku}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.unit}</span>
                       </div>
-                      <div>
-                        <div className="text-xs font-mono tabular-nums text-amber-700 font-semibold">
-                          DEPT {dept.code}
-                        </div>
-                        <h3 className="text-lg font-bold text-slate-900 tracking-tight leading-snug">
-                          {title}
-                        </h3>
-                      </div>
-                    </div>
-
-                    {isSelected && (
-                      <CheckCircle2 className="w-4 h-4 text-amber-700 shrink-0 mt-1" />
-                    )}
-                  </div>
-
-                  <p className="mt-3 text-xs font-medium text-slate-700">
-                    {dept.specSummary}
-                  </p>
-                  <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                    {dept.keyLines}
-                  </p>
-
-                  {stats.sampleItems.length > 0 && (
-                    <div className="mt-4 pt-3 border-t border-slate-200/80 space-y-1.5">
-                      {stats.sampleItems.map((sample) => (
-                        <div
-                          key={sample.id}
-                          className="flex items-center justify-between gap-2 text-xs"
-                        >
-                          <span className="text-slate-700 truncate font-medium">
-                            {sample.name}
-                          </span>
-                          <span className="font-mono tabular-nums text-slate-900 font-semibold shrink-0">
-                            {formatZAR(sample.priceZAR)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="mt-4 pt-3.5 border-t border-slate-200 flex items-center justify-between gap-2">
-                  <div className="text-xs text-slate-600 font-mono tabular-nums">
-                    {stats.skuCount === 0 ? (
-                      <span className="text-slate-500">No live items yet</span>
-                    ) : (
-                      <>
-                        <span>{stats.skuCount} SKUs</span>
-                        <span aria-hidden="true"> · </span>
-                        <span className="text-emerald-700 font-semibold">
-                          {stats.totalUnits} units
+                      <h4 className="mt-2 text-base font-semibold text-blue-950 leading-snug">
+                        {item.name}
+                      </h4>
+                      <p className="mt-1.5 text-xs text-slate-600 leading-relaxed line-clamp-2">
+                        {item.specs}
+                      </p>
+                      <div className="mt-4 pt-3.5 border-t border-blue-100 flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
+                          <Truck className="w-3.5 h-3.5 shrink-0 text-blue-600" />
+                          <span>NASA Electrical · Durban</span>
                         </span>
-                        {stats.minPriceZAR !== null && (
-                          <>
-                            <span aria-hidden="true"> · </span>
-                            <span className="text-slate-900">
-                              From {formatZAR(stats.minPriceZAR)}
-                            </span>
-                          </>
-                        )}
-                      </>
-                    )}
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onAddItemInCategory(dept.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold border border-amber-600 text-amber-800 bg-amber-50 hover:bg-amber-100 rounded-md transition-colors whitespace-nowrap"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Add Item</span>
-                    </button>
-                    {stats.skuCount > 0 && (
+                  <div className="px-5 py-3.5 bg-blue-50/60 border-t border-blue-100 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-mono tabular-nums text-lg font-bold text-blue-950">
+                        {formatZAR(item.priceZAR)}
+                      </div>
+                      <div className="text-xs text-slate-500">Excl. 15% VAT · per {item.unit}</div>
+                    </div>
+
+                    {cartEntry ? (
+                      <div className="flex items-center gap-1.5">
+                        <div className="inline-flex items-center border border-blue-200 bg-white rounded-md">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateCartQty(item.id, cartEntry.quantity - 1)
+                            }
+                            aria-label={`Decrease quantity for ${item.name}`}
+                            className="p-1.5 text-blue-900 hover:bg-blue-50 rounded-l-md"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="px-2 text-xs font-mono tabular-nums font-semibold text-blue-950">
+                            {cartEntry.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateCartQty(item.id, cartEntry.quantity + 1)
+                            }
+                            aria-label={`Increase quantity for ${item.name}`}
+                            className="p-1.5 text-blue-900 hover:bg-blue-50 rounded-r-md"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={onOpenCart}
+                          className="px-2.5 py-1.5 text-xs font-semibold bg-blue-600 text-white rounded-md hover:bg-blue-700 whitespace-nowrap"
+                        >
+                          View Cart
+                        </button>
+                      </div>
+                    ) : (
                       <button
                         type="button"
-                        onClick={() => handleBrowseCategory(dept.id)}
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                          isSelected
-                            ? 'bg-amber-600 text-white hover:bg-amber-700'
-                            : 'bg-slate-900 text-white hover:bg-slate-800'
-                        }`}
+                        onClick={() => onAddToCart(item)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-blue-900 text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
                       >
-                        <span>Browse</span>
-                        <ArrowRight className="w-3 h-3" />
+                        <ShoppingCart className="w-3.5 h-3.5" />
+                        <span>Add to Cart</span>
                       </button>
                     )}
                   </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </div>
     </section>
   );

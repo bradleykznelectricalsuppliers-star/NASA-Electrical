@@ -10,7 +10,12 @@
   body {
     font-family: var(--font-sans);
     color: #0f172a;
-    background-color: #f8fafc;
+    background-color: #ffffff;
+  }
+
+  ::selection {
+    background-color: #dbeafe;
+    color: #1e3a8a;
   }
 
   h1, h2, h3, .font-display {

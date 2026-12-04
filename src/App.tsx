@@ -10,38 +10,31 @@ import {
   where,
 } from 'firebase/firestore';
 import {
-  Check,
   MapPin,
   Menu,
-  Minus,
-  Plus,
   Search,
   ShoppingCart,
-  SlidersHorizontal,
-  Truck,
   X,
 } from 'lucide-react';
 import { AboutSection } from './components/AboutSection';
 import { ContactSection } from './components/ContactSection';
 import { OrderDrawer } from './components/OrderDrawer';
 import { PolicyModal, PolicyTopic } from './components/PolicyModal';
-import { ProductVisual } from './components/ProductVisual';
 import { ReviewsSection } from './components/ReviewsSection';
 import { StockedCategoriesSection } from './components/StockedCategoriesSection';
 import { SupplierPortal } from './components/SupplierPortal';
 import {
+  BASELINE_INVENTORY,
   BASELINE_REVIEWS,
-  BASELINE_SUPPLIERS,
   formatZAR,
   haversineKm,
-  HERO_WAREHOUSE_IMAGE,
+  MAIN_SUPPLIER,
   SA_CITY_PRESETS,
 } from './data/saCatalog';
 import { auth, db, googleProvider } from './firebase';
 import { handleFirestoreError, OperationType } from './lib/firestoreError';
 import {
   CartEntry,
-  CATEGORY_LABELS,
   CustomerLocation,
   ElectricalCategory,
   EnrichedInventoryItem,
@@ -52,11 +45,11 @@ import {
 } from './types/electrical';
 
 const QUICK_SEARCH_TERMS = [
-  '2.5mm twin & earth',
-  'MCB breaker',
-  'MCCB',
-  'VSD drive',
-  'LED floodlight',
+  'House Wire',
+  'Surfix',
+  '1mm',
+  '2.5mm',
+  '6mm',
 ];
 
 export default function App() {
@@ -71,14 +64,15 @@ export default function App() {
 
   const [customerLocation, setCustomerLocation] = useState<CustomerLocation>(SA_CITY_PRESETS[0]);
 
-  // Search & Filters State
+  // Search & Category State
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ElectricalCategory>('all');
-  const [sortBy, setSortBy] = useState<'landed' | 'distance' | 'stock'>('landed');
-  const [deliverableOnly, setDeliverableOnly] = useState(false);
-  const [inStockOnly, setInStockOnly] = useState(true);
   const [quickAddCategory, setQuickAddCategory] = useState<ElectricalCategory | null>(null);
   const [quickAddSignal, setQuickAddSignal] = useState(0);
+
+  // Page Navigation (About Us is the first page)
+  type PageId = 'about' | 'cables' | 'reviews' | 'portal' | 'contact';
+  const [activePage, setActivePage] = useState<PageId>('about');
 
   // Online Shopping Cart (persisted in localStorage), Official Policies & Mobile Nav
   const [cart, setCart] = useState<CartEntry[]>([]);
@@ -87,7 +81,12 @@ export default function App() {
   const [drawerInitialTab, setDrawerInitialTab] = useState<'bag' | 'orders'>('bag');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [policyTopic, setPolicyTopic] = useState<PolicyTopic | null>(null);
-  const [recentlyAddedId, setRecentlyAddedId] = useState<string | null>(null);
+
+  const navigateTo = useCallback((page: PageId) => {
+    setActivePage(page);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
 
   useEffect(() => {
@@ -247,17 +246,25 @@ export default function App() {
     };
   }, [authReady, user]);
 
-  const hasCloudSuppliers = cloudSuppliers.length > 0;
-  const activeSuppliers = hasCloudSuppliers ? cloudSuppliers : BASELINE_SUPPLIERS;
-  const activeInventory = useMemo(
-    () => cloudInventory.filter((item) => (item.category as string) !== 'solar-inverters'),
-    [cloudInventory]
-  );
+  const hasCloudSuppliers = cloudSuppliers.some((s) => s.id === MAIN_SUPPLIER.id);
+  const mainSupplier = useMemo<SupplierRecord>(() => {
+    const cloudMain = cloudSuppliers.find((s) => s.id === MAIN_SUPPLIER.id);
+    return cloudMain ?? MAIN_SUPPLIER;
+  }, [cloudSuppliers]);
+  const activeSuppliers = useMemo(() => [mainSupplier], [mainSupplier]);
+  const activeInventory = useMemo(() => {
+    const cloudIds = new Set(cloudInventory.map((i) => i.id));
+    return [
+      ...cloudInventory,
+      ...BASELINE_INVENTORY.filter((b) => !cloudIds.has(b.id)),
+    ].filter((item) => item.category === 'cables-wiring');
+  }, [cloudInventory]);
 
   const handleJumpToAddItem = useCallback((category: ElectricalCategory) => {
     setQuickAddCategory(category);
     setQuickAddSignal((n) => n + 1);
-    document.getElementById('supplier-portal')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setActivePage('portal');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const activeReviews = useMemo(() => {
@@ -273,71 +280,28 @@ export default function App() {
   }, [customerOrders, supplierOrders]);
 
   const enrichedItems = useMemo<EnrichedInventoryItem[]>(() => {
-    const supplierById: Record<string, SupplierRecord> = {};
-    for (const sup of activeSuppliers) {
-      supplierById[sup.id] = sup;
-    }
-
     return activeInventory.map((item) => {
-      const sup = supplierById[item.supplierId];
-      const lat = sup?.lat ?? item.lat;
-      const lng = sup?.lng ?? item.lng;
-      const radius = sup?.deliveryRadiusKm ?? item.deliveryRadiusKm;
-      const baseFee = sup?.deliveryFeeZAR ?? item.deliveryFeeZAR;
-      const freeThreshold = sup?.freeDeliveryThresholdZAR ?? 3000;
+      const lat = mainSupplier.lat;
+      const lng = mainSupplier.lng;
+      const radius = mainSupplier.deliveryRadiusKm;
+      const baseFee = mainSupplier.deliveryFeeZAR;
+      const freeThreshold = mainSupplier.freeDeliveryThresholdZAR;
       const distanceKm = haversineKm(customerLocation.lat, customerLocation.lng, lat, lng);
       const withinDeliveryZone = distanceKm <= radius;
       const effectiveDeliveryFeeZAR = item.priceZAR >= freeThreshold ? 0 : baseFee;
 
       return {
         ...item,
-        supplier: sup,
+        supplierId: MAIN_SUPPLIER.id,
+        supplierName: MAIN_SUPPLIER.name,
+        supplier: mainSupplier,
         distanceKm,
         withinDeliveryZone,
         effectiveDeliveryFeeZAR,
         landedPriceZAR: item.priceZAR + effectiveDeliveryFeeZAR,
       };
     });
-  }, [activeInventory, activeSuppliers, customerLocation]);
-
-  const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-
-    const list = enrichedItems.filter((item) => {
-      if (selectedCategory !== 'all' && item.category !== selectedCategory) {
-        return false;
-      }
-      if (deliverableOnly && !item.withinDeliveryZone) {
-        return false;
-      }
-      if (inStockOnly && item.stockQty <= 0) {
-        return false;
-      }
-      if (q) {
-        const hay = `${item.name} ${item.brand} ${item.sku} ${item.specs} ${item.supplierName} ${item.suburb} ${item.city}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-
-    return list.sort((a, b) => {
-      if (sortBy === 'distance') return a.distanceKm - b.distanceKm;
-      if (sortBy === 'stock') return b.stockQty - a.stockQty;
-      return a.landedPriceZAR - b.landedPriceZAR;
-    });
-  }, [enrichedItems, selectedCategory, deliverableOnly, inStockOnly, searchQuery, sortBy]);
-
-  const kpiStats = useMemo(() => {
-    const stockedCount = enrichedItems.filter((i) => i.stockQty > 0).length;
-    const inRangeSuppliers = activeSuppliers.filter(
-      (s) => haversineKm(customerLocation.lat, customerLocation.lng, s.lat, s.lng) <= s.deliveryRadiusKm
-    ).length;
-    return {
-      stockedCount,
-      totalSuppliers: activeSuppliers.length,
-      inRangeSuppliers,
-    };
-  }, [enrichedItems, activeSuppliers, customerLocation]);
+  }, [activeInventory, mainSupplier, customerLocation]);
 
   const handleSignIn = useCallback(async () => {
     try {
@@ -423,8 +387,6 @@ export default function App() {
       }
       return [...prev, { item, quantity: 1 }];
     });
-    setRecentlyAddedId(item.id);
-    setTimeout(() => setRecentlyAddedId((curr) => (curr === item.id ? null : curr)), 1200);
   };
 
   const handleUpdateCartQty = (itemId: string, nextQty: number) => {
@@ -446,55 +408,75 @@ export default function App() {
   const cartSubtotalZAR = cart.reduce((sum, entry) => sum + entry.item.priceZAR * entry.quantity, 0);
 
   return (
-      <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      <div className="min-h-screen flex flex-col bg-white text-slate-900">
 
-        {/* Top Bar Contract: 3 clean zones separated by gap-8 */}
-        <header className="bg-white border-b border-slate-200 sticky top-0 z-40">
+        {/* Top Bar Contract: Royal Blue & White */}
+        <header className="bg-blue-900 text-white border-b border-blue-800 sticky top-0 z-40">
           <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
-            <a
-              href="#"
-              className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            <button
+              type="button"
+              onClick={() => navigateTo('about')}
+              className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 text-left"
             >
               NasaElectricalSA.com
-            </a>
+            </button>
 
-            <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
-              <a
-                href="#stocked-items"
-                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-              >
-                Items We Stock
-              </a>
-              <a
-                href="#find-items"
-                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-              >
-                Live Stock
-              </a>
-              <a
-                href="#reviews"
-                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-              >
-                Reviews
-              </a>
-              <a
-                href="#supplier-portal"
-                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-              >
-                Suppliers
-              </a>
-              <a
-                href="#about-us"
-                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-blue-100">
+              <button
+                type="button"
+                onClick={() => navigateTo('about')}
+                className={`transition-colors whitespace-nowrap shrink-0 underline-offset-8 ${
+                  activePage === 'about'
+                    ? 'text-white font-semibold underline decoration-2'
+                    : 'hover:text-white hover:underline underline-offset-4'
+                }`}
               >
                 About Us
-              </a>
-              <a
-                href="#contact"
-                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('cables')}
+                className={`transition-colors whitespace-nowrap shrink-0 underline-offset-8 ${
+                  activePage === 'cables'
+                    ? 'text-white font-semibold underline decoration-2'
+                    : 'hover:text-white hover:underline underline-offset-4'
+                }`}
+              >
+                Cables
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('reviews')}
+                className={`transition-colors whitespace-nowrap shrink-0 underline-offset-8 ${
+                  activePage === 'reviews'
+                    ? 'text-white font-semibold underline decoration-2'
+                    : 'hover:text-white hover:underline underline-offset-4'
+                }`}
+              >
+                Reviews
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('portal')}
+                className={`transition-colors whitespace-nowrap shrink-0 underline-offset-8 ${
+                  activePage === 'portal'
+                    ? 'text-white font-semibold underline decoration-2'
+                    : 'hover:text-white hover:underline underline-offset-4'
+                }`}
+              >
+                Catalog &amp; Orders
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('contact')}
+                className={`transition-colors whitespace-nowrap shrink-0 underline-offset-8 ${
+                  activePage === 'contact'
+                    ? 'text-white font-semibold underline decoration-2'
+                    : 'hover:text-white hover:underline underline-offset-4'
+                }`}
               >
                 Contact Us
-              </a>
+              </button>
             </nav>
 
             <div className="shrink-0 flex items-center gap-2.5">
@@ -505,7 +487,7 @@ export default function App() {
                   setDrawerOpen(true);
                 }}
                 aria-label={`Open shopping cart with ${totalBagCount} items`}
-                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 rounded-md transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold bg-white text-blue-900 hover:bg-blue-50 rounded-md transition-colors whitespace-nowrap shrink-0"
               >
                 <ShoppingCart className="w-3.5 h-3.5" />
                 <span className="font-mono tabular-nums">
@@ -518,7 +500,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void handleSignOut()}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
+                  className="px-4 py-2 text-xs font-medium text-blue-100 bg-blue-800 hover:bg-blue-700 border border-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0"
                 >
                   Sign Out
                 </button>
@@ -526,7 +508,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void handleSignIn()}
-                  className="px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0"
+                  className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-600 border border-blue-500 rounded-md transition-colors whitespace-nowrap shrink-0"
                 >
                   Sign In
                 </button>
@@ -536,7 +518,7 @@ export default function App() {
                 type="button"
                 onClick={() => setMobileMenuOpen((v) => !v)}
                 aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-                className="lg:hidden p-2 text-slate-700 hover:text-slate-900 rounded-md border border-slate-200"
+                className="lg:hidden p-2 text-white hover:bg-blue-800 rounded-md border border-blue-700"
               >
                 {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
               </button>
@@ -544,49 +526,42 @@ export default function App() {
           </div>
 
           {mobileMenuOpen && (
-            <div className="lg:hidden border-t border-slate-200 bg-white px-6 py-3 flex flex-col gap-2.5 text-sm font-medium text-slate-700">
-              <a
-                href="#stocked-items"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1 hover:text-slate-900"
-              >
-                Items We Stock
-              </a>
-              <a
-                href="#find-items"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1 hover:text-slate-900"
-              >
-                Live Stock
-              </a>
-              <a
-                href="#reviews"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1 hover:text-slate-900"
-              >
-                Reviews
-              </a>
-              <a
-                href="#supplier-portal"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1 hover:text-slate-900"
-              >
-                Supplier Portal
-              </a>
-              <a
-                href="#about-us"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1 hover:text-slate-900"
+            <div className="lg:hidden border-t border-blue-800 bg-blue-950 px-6 py-3 flex flex-col gap-2.5 text-sm font-medium text-blue-100">
+              <button
+                type="button"
+                onClick={() => navigateTo('about')}
+                className={`py-1 text-left hover:text-white ${activePage === 'about' ? 'text-white font-semibold' : ''}`}
               >
                 About Us
-              </a>
-              <a
-                href="#contact"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1 hover:text-slate-900"
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('cables')}
+                className={`py-1 text-left hover:text-white ${activePage === 'cables' ? 'text-white font-semibold' : ''}`}
+              >
+                Cables
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('reviews')}
+                className={`py-1 text-left hover:text-white ${activePage === 'reviews' ? 'text-white font-semibold' : ''}`}
+              >
+                Reviews
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('portal')}
+                className={`py-1 text-left hover:text-white ${activePage === 'portal' ? 'text-white font-semibold' : ''}`}
+              >
+                Catalog &amp; Orders
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('contact')}
+                className={`py-1 text-left hover:text-white ${activePage === 'contact' ? 'text-white font-semibold' : ''}`}
               >
                 Contact Us
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -594,7 +569,7 @@ export default function App() {
                   setDrawerInitialTab('bag');
                   setDrawerOpen(true);
                 }}
-                className="py-1 text-left text-amber-700 font-semibold"
+                className="py-1 text-left text-sky-300 font-semibold"
               >
                 Shopping Cart ({totalBagCount})
               </button>
@@ -605,7 +580,7 @@ export default function App() {
                   setDrawerInitialTab('orders');
                   setDrawerOpen(true);
                 }}
-                className="py-1 text-left text-slate-800 font-medium"
+                className="py-1 text-left text-blue-100 font-medium"
               >
                 My Orders ({customerOrders.length})
               </button>
@@ -614,31 +589,41 @@ export default function App() {
         </header>
 
         <main className="flex-1">
-          {/* Hero Split Section + Location & Catalog Search */}
-          <section className="bg-white border-b border-slate-200">
-            <div className="max-w-7xl mx-auto px-6 py-10 lg:py-14">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
-                <div className="lg:col-span-7 flex flex-col justify-between gap-6">
-                  <div>
-                    <p className="text-xs font-medium text-amber-700 mb-3">
-                      South Africa Wholesale Network · SABS &amp; SANS 10142-1 Stock
-                    </p>
-                    <h1
-                      className="font-display font-bold text-slate-900 tracking-tight leading-[1.08] text-balance max-w-2xl"
-                      style={{ fontSize: 'clamp(2.25rem, 3.6vw, 3.35rem)' }}
-                    >
-                      Real-time electrical stock from your closest suppliers.
-                    </h1>
-                    <p className="mt-4 text-base text-slate-600 leading-relaxed max-w-2xl">
-                      Search live electrical branch stock across South Africa. Compare real-time warehouse quantities, low ZAR trade pricing, and same-day delivery coverage across Johannesburg, Pretoria, Durban, Cape Town, and regional hubs.
-                    </p>
+          {activePage === 'about' && (
+            <AboutSection
+              suppliers={activeSuppliers}
+              items={activeInventory}
+              onBrowseCables={() => navigateTo('cables')}
+              onContact={() => navigateTo('contact')}
+            />
+          )}
+
+          {activePage === 'cables' && (
+            <>
+              {/* Cables Page Header + Delivery Location & Search */}
+              <section className="bg-white border-b border-blue-100">
+                <div className="max-w-7xl mx-auto px-6 py-10">
+                  <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-6">
+                    <div>
+                      <p className="text-xs font-semibold text-blue-700 mb-2">
+                        NASA Electrical · Durban, KwaZulu-Natal · SABS &amp; SANS 10142-1 Approved
+                      </p>
+                      <h1
+                        className="font-display font-bold text-blue-950 tracking-tight leading-[1.08] text-balance max-w-2xl"
+                        style={{ fontSize: 'clamp(2rem, 3.2vw, 2.85rem)' }}
+                      >
+                        SABS-approved electrical cables from NASA Electrical in Durban.
+                      </h1>
+                      <p className="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl">
+                        Shop 100m House Wire and Surfix cable rolls from NASA Cables With SABS Approval—supplied directly by NASA Electrical in Durban with ZAR pricing Excl. 15% VAT (15% VAT added at checkout).
+                      </p>
+                    </div>
                   </div>
 
-                  {/* Location & Quick Catalog Search Panel */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-3 border-b border-slate-200">
-                      <div className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                        <MapPin className="w-4 h-4 text-amber-700 shrink-0" />
+                  <div className="bg-blue-50/60 border border-blue-200 rounded-lg p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-3 border-b border-blue-200">
+                      <div className="flex items-center gap-2 text-xs font-medium text-blue-950">
+                        <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
                         <span>Delivering to:</span>
                         <select
                           aria-label="Select South African delivery location"
@@ -647,7 +632,7 @@ export default function App() {
                             const found = SA_CITY_PRESETS.find((p) => p.label === e.target.value);
                             if (found) setCustomerLocation(found);
                           }}
-                          className="bg-white border border-slate-200 rounded px-2.5 py-1 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-600"
+                          className="bg-white border border-blue-200 rounded px-2.5 py-1 text-xs font-semibold text-blue-950 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         >
                           {SA_CITY_PRESETS.map((loc) => (
                             <option key={loc.label} value={loc.label}>
@@ -662,8 +647,8 @@ export default function App() {
                         </select>
                       </div>
 
-                      <span className="text-xs text-slate-500 whitespace-nowrap">
-                        Live ZAR delivery rates &amp; branch distances
+                      <span className="text-xs text-blue-800/80 whitespace-nowrap">
+                        Main Supplier: NASA Electrical (Durban)
                       </span>
                     </div>
 
@@ -672,31 +657,31 @@ export default function App() {
                         e.preventDefault();
                         setSelectedCategory('all');
                         document
-                          .getElementById('find-items')
+                          .getElementById('stocked-items')
                           ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                       }}
                       className="flex flex-col sm:flex-row gap-2.5"
                     >
                       <div className="relative flex-1">
-                        <Search className="w-4 h-4 text-amber-700 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Search className="w-4 h-4 text-blue-600 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type="text"
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
-                          placeholder="Search cables, MCBs, MCCBs, DB boards, LED lights, VSD drives..."
-                          className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-600"
+                          placeholder="Search 1mm, 1.5mm, 2.5mm, 4mm, 6mm House Wire or Surfix..."
+                          className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-blue-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
                       </div>
                       <button
                         type="submit"
-                        className="px-5 py-2.5 text-sm font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
+                        className="px-5 py-2.5 text-sm font-semibold bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
                       >
-                        Search Stock
+                        Search Cables
                       </button>
                     </form>
 
                     <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-slate-500">Popular:</span>
+                      <span className="text-xs text-slate-600">Popular:</span>
                       {QUICK_SEARCH_TERMS.map((term) => (
                         <button
                           key={term}
@@ -705,10 +690,10 @@ export default function App() {
                             setSelectedCategory('all');
                             setSearchQuery(term);
                             document
-                              .getElementById('find-items')
+                              .getElementById('stocked-items')
                               ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                           }}
-                          className="text-xs text-slate-700 hover:text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded px-2.5 py-1 transition-colors"
+                          className="text-xs text-blue-900 hover:text-blue-700 bg-white border border-blue-200 hover:border-blue-400 hover:bg-blue-50 rounded px-2.5 py-1 transition-colors"
                         >
                           {term}
                         </button>
@@ -716,428 +701,64 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+              </section>
 
-                <div className="lg:col-span-5">
-                  <div className="relative h-72 lg:h-full min-h-[320px] rounded-lg overflow-hidden border border-slate-200 bg-slate-100">
-                    <img
-                      src={HERO_WAREHOUSE_IMAGE}
-                      alt="South African electrical wholesale trade counter and copper cable racking"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-transparent" />
-                    <div className="absolute bottom-0 left-0 right-0 p-5 text-white">
-                      <p className="text-xs font-medium text-amber-300">
-                        Live Trade Counter Sync
-                      </p>
-                      <p className="text-sm font-medium text-white/95 mt-1">
-                        Verified stock levels and local dispatch windows across 9 regional electrical depots.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <StockedCategoriesSection
+                items={enrichedItems}
+                activeCategory={selectedCategory}
+                searchQuery={searchQuery}
+                onClearSearch={() => setSearchQuery('')}
+                onSelectCategory={(cat) => {
+                  setSearchQuery('');
+                  setSelectedCategory(cat);
+                }}
+                onAddItemInCategory={handleJumpToAddItem}
+                cart={cart}
+                onAddToCart={handleAddToCart}
+                onUpdateCartQty={handleUpdateCartQty}
+                onOpenCart={() => {
+                  setDrawerInitialTab('bag');
+                  setDrawerOpen(true);
+                }}
+              />
+            </>
+          )}
 
-              {/* 4-Column Full-Width KPI Strip */}
-              <div className="mt-8 pt-6 border-t border-slate-200 grid grid-cols-2 lg:grid-cols-4 gap-6">
-                <div>
-                  <div className="text-xs text-slate-500">Live Stocked SKUs</div>
-                  <div className="mt-1 font-mono tabular-nums text-2xl font-bold text-slate-900">
-                    {kpiStats.stockedCount}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-slate-500">SA Wholesale Branches</div>
-                  <div className="mt-1 font-mono tabular-nums text-2xl font-bold text-slate-900">
-                    {kpiStats.totalSuppliers}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-slate-500">Delivering to {customerLocation.suburb}</div>
-                  <div className="mt-1 font-mono tabular-nums text-2xl font-bold text-emerald-700">
-                    {kpiStats.inRangeSuppliers}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-slate-500">Local Dispatch Window</div>
-                  <div className="mt-1 font-mono tabular-nums text-2xl font-bold text-slate-900">
-                    Same-Day
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
+          {activePage === 'reviews' && (
+            <ReviewsSection
+              reviews={activeReviews}
+              suppliers={activeSuppliers}
+              orders={mergedOrders}
+              user={user}
+              onSignIn={handleSignIn}
+              hasCloudData={hasCloudSuppliers}
+            />
+          )}
 
-          {/* Electrical Items We Stock — Core Trade Departments */}
-          <StockedCategoriesSection
-            items={enrichedItems}
-            activeCategory={selectedCategory}
-            onSelectCategory={(cat) => {
-              setSearchQuery('');
-              setSelectedCategory(cat);
-            }}
-            onAddItemInCategory={handleJumpToAddItem}
-          />
+          {activePage === 'portal' && (
+            <SupplierPortal
+              user={user}
+              onSignIn={handleSignIn}
+              suppliers={activeSuppliers}
+              items={activeInventory}
+              orders={mergedOrders}
+              preselectedCategory={quickAddCategory}
+              addItemSignal={quickAddSignal}
+            />
+          )}
 
-          {/* Real-Time Inventory Grid */}
-          <section id="find-items" className="py-12">
-            <div className="max-w-7xl mx-auto px-6">
-
-              {/* Catalog Toolbar */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6">
-                <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-md">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedCategory('all')}
-                      className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                        selectedCategory === 'all'
-                          ? 'bg-white text-slate-900 shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      All Items
-                    </button>
-                    {(Object.keys(CATEGORY_LABELS) as ElectricalCategory[]).map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setSelectedCategory(cat)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                          selectedCategory === cat
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {CATEGORY_LABELS[cat]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter SKU, brand, cable..."
-                      className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-md w-48 focus:outline-none focus:ring-2 focus:ring-amber-600"
-                    />
-                  </div>
-
-                  <div className="inline-flex items-center gap-1.5 text-xs">
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-                    <select
-                      aria-label="Sort electrical items"
-                      value={sortBy}
-                      onChange={(e) => setSortBy(e.target.value as 'landed' | 'distance' | 'stock')}
-                      className="bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700"
-                    >
-                      <option value="landed">Lowest Total Price</option>
-                      <option value="distance">Closest Supplier</option>
-                      <option value="stock">Highest Live Stock</option>
-                    </select>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setDeliverableOnly((v) => !v)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                      deliverableOnly
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    Delivers to Me
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setInStockOnly((v) => !v)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                      inStockOnly
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    In Stock Only
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerInitialTab('orders');
-                      setDrawerOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Truck className="w-3.5 h-3.5" />
-                    <span className="font-mono tabular-nums">My Orders ({customerOrders.length})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerInitialTab('bag');
-                      setDrawerOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <ShoppingCart className="w-3.5 h-3.5" />
-                    <span className="font-mono tabular-nums">Shopping Cart ({totalBagCount})</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Product Grid */}
-              {filteredItems.length === 0 ? (
-                activeInventory.length === 0 ? (
-                  <div className="bg-white border border-slate-200 rounded-lg p-12 text-center">
-                    <p className="text-base font-semibold text-slate-900">
-                      No live electrical items stocked yet
-                    </p>
-                    <p className="text-sm text-slate-500 mt-1.5 mb-5 max-w-xl mx-auto leading-relaxed">
-                      All pre-loaded stock has been removed. Add your own items under MCB Breakers, MCCB Breakers, DB&apos;s, Cables, LED Lights, Electrical Accessories, Switch Gear, or VSD Drives to publish them live to your store.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleJumpToAddItem(
-                          selectedCategory === 'all' ? 'mcb-breakers' : selectedCategory
-                        )
-                      }
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700"
-                    >
-                      <Plus className="w-4 h-4" />
-                      Add Your Own Electrical Item
-                    </button>
-                  </div>
-                ) : (
-                  <div className="bg-white border border-slate-200 rounded-lg p-12 text-center">
-                    <p className="text-base font-semibold text-slate-900">
-                      No matching electrical items for these filters
-                    </p>
-                    <p className="text-sm text-slate-500 mt-1 mb-4">
-                      Try expanding beyond your immediate delivery radius or clearing the active search query.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setSelectedCategory('all');
-                        setDeliverableOnly(false);
-                        setInStockOnly(false);
-                      }}
-                      className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800"
-                    >
-                      Reset All Filters
-                    </button>
-                  </div>
-                )
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {filteredItems.map((item) => {
-                    const isAdded = recentlyAddedId === item.id;
-                    const cartEntry = cart.find((c) => c.item.id === item.id);
-                    return (
-                      <article
-                        key={item.id}
-                        className="group bg-white border border-slate-200 rounded-lg overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
-                      >
-                        <div>
-                          <ProductVisual category={item.category} name={item.name} />
-
-                          <div className="p-5">
-                            {/* Zero-Pill Metadata */}
-                            <div className="flex items-center gap-1.5 text-xs text-slate-500 truncate">
-                              <span className="font-medium text-slate-700">{item.brand}</span>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-mono">{item.sku}</span>
-                              <span aria-hidden="true">·</span>
-                              <span>{item.unit}</span>
-                            </div>
-
-                            <h3 className="mt-2 text-base font-semibold text-slate-900 leading-snug">
-                              {item.name}
-                            </h3>
-                            <p className="mt-1.5 text-xs text-slate-600 leading-relaxed line-clamp-2">
-                              {item.specs}
-                            </p>
-
-                            <div className="mt-4 pt-3.5 border-t border-slate-100 space-y-1.5 text-xs">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-500">Live Stock</span>
-                                <span
-                                  className={`font-mono tabular-nums font-semibold ${
-                                    item.stockQty === 0
-                                      ? 'text-red-700'
-                                      : item.stockQty <= 8
-                                      ? 'text-amber-700'
-                                      : 'text-emerald-700'
-                                  }`}
-                                >
-                                  {item.stockQty === 0
-                                    ? 'Out of stock'
-                                    : item.stockQty <= 8
-                                    ? `Low stock: ${item.stockQty} left`
-                                    : `${item.stockQty} in stock`}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-700 font-medium truncate">
-                                  {item.supplierName}
-                                </span>
-                                <span className="font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0">
-                                  {item.distanceKm.toFixed(1)} km
-                                </span>
-                              </div>
-
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1 text-slate-500">
-                                  <Truck className="w-3.5 h-3.5 shrink-0" />
-                                  <span>
-                                    {item.withinDeliveryZone
-                                      ? `Delivers (${item.suburb})`
-                                      : 'Outside zone · Pickup'}
-                                  </span>
-                                </span>
-                                <span className="font-mono tabular-nums text-slate-600">
-                                  {item.effectiveDeliveryFeeZAR === 0
-                                    ? 'Free delivery'
-                                    : `+${formatZAR(item.effectiveDeliveryFeeZAR)}`}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
-                          <div>
-                            <div className="font-mono tabular-nums text-lg font-bold text-slate-900">
-                              {formatZAR(item.priceZAR)}
-                            </div>
-                            <div className="text-xs text-slate-500">Incl. VAT · per {item.unit}</div>
-                          </div>
-
-                          {item.stockQty <= 0 ? (
-                            <button
-                              type="button"
-                              disabled
-                              className="px-4 py-2 text-xs font-semibold rounded-md bg-slate-200 text-slate-500 cursor-not-allowed whitespace-nowrap shrink-0"
-                            >
-                              Out of Stock
-                            </button>
-                          ) : cartEntry ? (
-                            <div className="flex items-center gap-1.5">
-                              <div className="inline-flex items-center border border-slate-300 bg-white rounded-md">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleUpdateCartQty(item.id, cartEntry.quantity - 1)
-                                  }
-                                  aria-label={`Decrease quantity for ${item.name}`}
-                                  className="p-1.5 text-slate-700 hover:bg-slate-100 rounded-l-md"
-                                >
-                                  <Minus className="w-3.5 h-3.5" />
-                                </button>
-                                <span className="px-2 text-xs font-mono tabular-nums font-semibold text-slate-900">
-                                  {cartEntry.quantity}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleUpdateCartQty(item.id, cartEntry.quantity + 1)
-                                  }
-                                  disabled={cartEntry.quantity >= item.stockQty}
-                                  aria-label={`Increase quantity for ${item.name}`}
-                                  className="p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40 rounded-r-md"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDrawerInitialTab('bag');
-                                  setDrawerOpen(true);
-                                }}
-                                className="px-2.5 py-1.5 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 whitespace-nowrap"
-                              >
-                                View Cart
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleAddToCart(item)}
-                              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                                isAdded
-                                  ? 'bg-emerald-700 text-white'
-                                  : 'bg-slate-900 text-white hover:bg-slate-800'
-                              }`}
-                            >
-                              {isAdded ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>Added</span>
-                                </>
-                              ) : (
-                                <>
-                                  <ShoppingCart className="w-3.5 h-3.5" />
-                                  <span>Add to Cart</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* Customer Reviews & Supplier Ratings */}
-          <ReviewsSection
-            reviews={activeReviews}
-            suppliers={activeSuppliers}
-            orders={mergedOrders}
-            user={user}
-            onSignIn={handleSignIn}
-            hasCloudData={hasCloudSuppliers}
-          />
-
-          {/* Live Supplier Portal & Order Dispatch */}
-          <SupplierPortal
-            user={user}
-            onSignIn={handleSignIn}
-            suppliers={activeSuppliers}
-            items={activeInventory}
-            orders={mergedOrders}
-            preselectedCategory={quickAddCategory}
-            addItemSignal={quickAddSignal}
-          />
-
-          {/* About Us */}
-          <AboutSection suppliers={activeSuppliers} items={activeInventory} />
-
-          {/* Contact Us & Branch Manager */}
-          <ContactSection />
+          {activePage === 'contact' && <ContactSection />}
         </main>
 
-        <footer className="bg-slate-900 text-slate-300 border-t border-slate-800 pt-12 pb-8">
+        <footer className="bg-blue-950 text-blue-100 border-t border-blue-900 pt-12 pb-8">
           <div className="max-w-7xl mx-auto px-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 pb-10 border-b border-slate-800">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 pb-10 border-b border-blue-900">
               <div>
                 <div className="font-display text-lg font-bold tracking-tight text-white">
                   NasaElectricalSA.com
                 </div>
-                <p className="mt-2.5 text-xs text-slate-400 leading-relaxed">
-                  Official South African online electrical store and wholesale supplier network. Real-time branch stock, SABS &amp; SANS 10142-1 compliant products, and local delivery across Gauteng, KZN, Western Cape, Eastern Cape, and Free State.
+                <p className="mt-2.5 text-xs text-blue-200/80 leading-relaxed">
+                  Official South African online electrical store by NASA Electrical in Durban, KwaZulu-Natal. SABS &amp; SANS 10142-1 compliant products, transparent ZAR pricing Excl. 15% VAT, and Durban delivery.
                 </p>
               </div>
 
@@ -1145,31 +766,42 @@ export default function App() {
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-3">
                   Store &amp; Tools
                 </h3>
-                <ul className="space-y-2 text-xs">
+                <ul className="space-y-2 text-xs text-blue-200/90">
                   <li>
-                    <a href="#stocked-items" className="hover:text-white transition-colors">
-                      Electrical Items We Stock
-                    </a>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('cables')}
+                      className="hover:text-white transition-colors text-left"
+                    >
+                      Cables (100m Rolls)
+                    </button>
                   </li>
                   <li>
-                    <a href="#find-items" className="hover:text-white transition-colors">
-                      Live Stock Catalog
-                    </a>
-                  </li>
-                  <li>
-                    <a href="#reviews" className="hover:text-white transition-colors">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('reviews')}
+                      className="hover:text-white transition-colors text-left"
+                    >
                       Verified Customer Reviews
-                    </a>
+                    </button>
                   </li>
                   <li>
-                    <a href="#supplier-portal" className="hover:text-white transition-colors">
-                      Wholesale Supplier Portal
-                    </a>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('portal')}
+                      className="hover:text-white transition-colors text-left"
+                    >
+                      Catalog &amp; Order Manager
+                    </button>
                   </li>
                   <li>
-                    <a href="#contact" className="hover:text-white transition-colors">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('contact')}
+                      className="hover:text-white transition-colors text-left"
+                    >
                       Contact Us (Branch Manager)
-                    </a>
+                    </button>
                   </li>
                 </ul>
               </div>
@@ -1178,11 +810,15 @@ export default function App() {
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-3">
                   Policies &amp; Compliance
                 </h3>
-                <ul className="space-y-2 text-xs">
+                <ul className="space-y-2 text-xs text-blue-200/90">
                   <li>
-                    <a href="#about-us" className="hover:text-white transition-colors">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('about')}
+                      className="hover:text-white transition-colors text-left"
+                    >
                       About NasaElectricalSA.com
-                    </a>
+                    </button>
                   </li>
                   <li>
                     <button
@@ -1225,13 +861,14 @@ export default function App() {
 
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-3">
-                  South Africa Trade Desk
+                  NASA Electrical · Durban
                 </h3>
-                <div className="space-y-2 text-xs text-slate-400">
+                <div className="space-y-2 text-xs text-blue-200/80">
+                  <p className="text-white font-medium">Main Supplier: NASA Electrical (Durban)</p>
                   <p className="text-white font-medium">Branch Manager: Bradley</p>
                   <p className="font-mono tabular-nums">
                     Direct:{' '}
-                    <a href="tel:+27765788123" className="text-amber-400 hover:text-amber-300 underline">
+                    <a href="tel:+27765788123" className="text-sky-300 hover:text-white underline">
                       0765788123
                     </a>
                   </p>
@@ -1244,7 +881,7 @@ export default function App() {
                       setDrawerInitialTab('orders');
                       setDrawerOpen(true);
                     }}
-                    className="mt-1 inline-block text-amber-400 hover:text-amber-300 font-medium"
+                    className="mt-1 inline-block text-sky-300 hover:text-white font-medium"
                   >
                     Track Orders &amp; Payment Receipts →
                   </button>
@@ -1252,9 +889,9 @@ export default function App() {
               </div>
             </div>
 
-            <div className="pt-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-400">
+            <div className="pt-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-blue-200/75">
               <span>
-                © {new Date().getFullYear()} NasaElectricalSA.com · All prices in South African Rand (ZAR) Incl. 15% VAT
+                © {new Date().getFullYear()} NasaElectricalSA.com · All listed prices in South African Rand (ZAR) Excl. 15% VAT (added at cart checkout)
               </span>
               <span>SABS &amp; SANS 10142-1 Supply Network</span>
             </div>
@@ -1282,6 +919,7 @@ export default function App() {
           user={user}
           onSignIn={handleSignIn}
           hasCloudData={hasCloudSuppliers}
+          onBrowseCables={() => navigateTo('cables')}
         />
       </div>
   );
